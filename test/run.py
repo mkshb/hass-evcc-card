@@ -2472,14 +2472,23 @@ def contracts(browser, port, t):
     tab("charge")
     page.locator(in_card('[data-batt-limit="charge"]')).click(); page.wait_for_timeout(300)
     t.check(last() == exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_charge_limit", "value": 0.2}),
-            "grid charging on → number.set_value with the current tariff (0.2021 → 0.2 at step 0.005)", json.dumps(last()))
+            "grid charging on → number.set_value one step below the current tariff (0.2021 → 0.2 at step 0.005)", json.dumps(last()))
     tab("discharge")
     n = len(svc(page))
     page.locator(in_card("[data-batt-discharge]")).click(); page.wait_for_timeout(400)
     calls = svc(page)[n:]
     t.check(calls == [exp("switch", "turn_on", {"entity_id": "switch.evcc_battery_grid_discharge"}),
-                      exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_discharge_limit", "value": 0.08})],
-            "grid discharging on → switch.turn_on, then the feed-in limit at the current feed-in rate", json.dumps(calls))
+                      exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_discharge_limit", "value": 0.085})],
+            "grid discharging on → switch.turn_on, then the feed-in limit one step above the feed-in rate (0.081 → 0.085)", json.dumps(calls))
+    done(page)
+    # Rounded to the nearest step, 0.2034 became 0.205: at or above the rate,
+    # where evcc charges the battery from the grid at once.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery", battery_ext=True, ws=False, set={"sensor.evcc_tariff_grid": "0.2034"})
+    tab("charge")
+    page.locator(in_card('[data-batt-limit="charge"]')).click(); page.wait_for_timeout(300)
+    t.check(last() == exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_charge_limit", "value": 0.2}),
+            "grid charging on never starts at or above the tariff (0.2034 → 0.2, not 0.205)", json.dumps(last()))
     done(page)
     page = new_page(browser, 480, 1600)
     open_card(page, port, mode="battery", battery_ext=True, set={"number.evcc_battery_grid_charge_limit": "0.21",

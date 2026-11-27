@@ -941,8 +941,11 @@ export const batteryView = {
     };
   },
 
-  // The value a limit starts with when it is switched on: the tariff right
-  // now, so nothing happens until the price moves; within the entity's range.
+  // The value a limit starts with when it is switched on: one step clear of the
+  // tariff right now, so nothing happens until the price moves; within the
+  // entity's range. evcc charges from the grid while the rate is at or below
+  // the limit and discharges while the feed-in rate is at or above it
+  // (site_battery.go), so a limit on the rate itself would act at once.
   _battLimitStart(limitId, kind) {
     const now   = Date.now();
     const rate  = this._wsForecast(kind)?.data?.rates?.find(r =>
@@ -954,7 +957,11 @@ export const batteryView = {
     const max  = attr(this._hass, limitId, "max") ?? 1;
     const step = attr(this._hass, limitId, "step") ?? 0.005;
     if (isNaN(v)) v = Math.max(min, 0);
-    v = Math.min(max, Math.max(min, Math.round(v / step) * step));
+    else {
+      const n = v / step;
+      v = (kind === "feedin" ? Math.floor(n + 1e-9) + 1 : Math.ceil(n - 1e-9) - 1) * step;
+    }
+    v = Math.min(max, Math.max(min, v));
     return Number(v.toFixed(6));
   },
 
