@@ -179,7 +179,7 @@ export const statisticsView = {
   },
 
   _computeSessionStats(sessions, scope) {
-    let kwh = 0, solarKwh = 0, cost = 0, co2wSum = 0, co2w = 0, saved = 0, seconds = 0;
+    let kwh = 0, solarKwh = 0, cost = 0, priceKwh = 0, co2wSum = 0, co2w = 0, saved = 0, seconds = 0;
     let hasSolar = false, hasPrice = false, hasCo2 = false, hasSaving = false, hasDuration = false, count = 0;
     const vehicles = new Set(), loadpoints = new Set();
     for (const s of sessions) {
@@ -190,7 +190,9 @@ export const statisticsView = {
       vehicles.add(s.vehicle || "—"); loadpoints.add(s.loadpoint || "—");
       if (isFinite(this._sessionNum(s.solarPercentage))) { solarKwh += e * this._solarFrac(s); hasSolar = true; }
       const p = this._sessionNum(s.price);
-      if (isFinite(p)) { cost += p; hasPrice = true; }
+      // Like evcc (Sessions.vue), the average price counts only the energy
+      // of sessions that have a price.
+      if (isFinite(p)) { cost += p; priceKwh += e; hasPrice = true; }
       // Saved: what the energy would have cost at the grid price evcc
       // compares against, minus what it cost. Sessions without that price
       // count with nothing.
@@ -206,7 +208,7 @@ export const statisticsView = {
     return {
       kwh, solarKwh,
       solarPct:  (hasSolar && kwh > 0) ? solarKwh / kwh * 100 : null,
-      avgPrice:  (hasPrice && kwh > 0) ? cost / kwh : null,
+      avgPrice:  (hasPrice && priceKwh > 0) ? cost / priceKwh : null,
       totalCost: hasPrice ? cost : null,
       saved:     hasSaving ? saved : null,
       avgCo2:    (hasCo2 && co2w > 0) ? co2wSum / co2w : null,
@@ -478,7 +480,7 @@ export const statisticsView = {
     const items = [
       `<span class="sf-item"><span class="sf-val">${Math.round(k.kwh)} kWh</span><span class="sf-lbl">${this._t("statsCharged")}</span></span>`,
       k.hasSolar ? `<span class="sf-item"><span class="sf-val" style="color:var(--evcc-green)">${Math.round(k.solarPct)} %</span><span class="sf-lbl">${this._t("statsSolarShare")}</span></span>` : "",
-      k.hasPrice ? `<span class="sf-item"><span class="sf-val">${escHtml(fmtPrice(k.avgPrice, cur, this._hass?.language, { unit: "short" }))}</span><span class="sf-lbl">${this._t("statsAvgPrice")}</span></span>` : "",
+      k.avgPrice != null ? `<span class="sf-item"><span class="sf-val">${escHtml(fmtPrice(k.avgPrice, cur, this._hass?.language, { unit: "short" }))}</span><span class="sf-lbl">${this._t("statsAvgPrice")}</span></span>` : "",
     ].filter(Boolean);
     if (k.kwh <= 0) return "";
     return `<div class="stats-footer"><div class="sf-period">${periodLabel}</div><div class="sf-items">${items.join('<span class="sf-sep"></span>')}</div></div>`;
