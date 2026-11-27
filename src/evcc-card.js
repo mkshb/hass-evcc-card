@@ -91,22 +91,23 @@ export class EvccCard extends HTMLElement {
         if (e.detail.energy > 0) this._planEnergySent[lpName] = e.detail.energy;
         else delete this._planEnergySent[lpName];
       }
-      setTimeout(() => {
-        if (lpName) {
-          delete this._planState[lpName];
-          clearTimeout(this._planPreviewDebounce[lpName]);
-          delete this._planPreviewDebounce[lpName];
-        } else {
-          this._planState = {};
-          for (const k of Object.keys(this._planPreviewDebounce)) clearTimeout(this._planPreviewDebounce[k]);
-          this._planPreviewDebounce = {};
-        }
-        // Purge preview cache entries
-        for (const key of Object.keys(this._wsCache)) {
-          if (key.startsWith("plan:")) delete this._wsCache[key];
-        }
-        if (this._hass) this._render();
-      }, 1500);
+      // A plan was saved or deleted: the inputs keep their values and follow
+      // HA again from its next change (see _renderPlanBlock), so they neither
+      // jump back to the plan HA still reports nor stay apart from evcc.
+      if (lpName) {
+        if (this._planState[lpName]) this._planState[lpName].dirty = false;
+        clearTimeout(this._planPreviewDebounce[lpName]);
+        delete this._planPreviewDebounce[lpName];
+      } else {
+        for (const st of Object.values(this._planState)) st.dirty = false;
+        for (const k of Object.keys(this._planPreviewDebounce)) clearTimeout(this._planPreviewDebounce[k]);
+        this._planPreviewDebounce = {};
+      }
+      // Purge preview cache entries
+      for (const key of Object.keys(this._wsCache)) {
+        if (key.startsWith("plan:")) delete this._wsCache[key];
+      }
+      if (this._hass && this.isConnected) this._render();
     };
   }
 

@@ -1336,13 +1336,13 @@ def lifecycle(browser, port, t):
     errors = open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]})
 
     def plan_reset_works():
-        """Mark the local plan state, fire the event, report whether it was cleared."""
+        """Mark the local plan state as edited, fire the event, report whether it follows HA again."""
         page.evaluate("""() => {
-          window.__card._planState['openwb'] = { soc: 42 };
+          window.__card._planState['openwb'] = { soc: 42, dirty: true };
           window.dispatchEvent(new CustomEvent('evcc-plan-reset', { detail: { lpName: 'openwb' } }));
         }""")
-        page.wait_for_timeout(1800)   # the handler waits 1500 ms before it cleans up
-        return page.evaluate("window.__card._planState['openwb']?.soc ?? null") != 42
+        page.wait_for_timeout(100)
+        return page.evaluate("window.__card._planState['openwb']?.dirty") is False
 
     def remount():
         page.evaluate("""() => {
@@ -1354,7 +1354,7 @@ def lifecycle(browser, port, t):
         page.wait_for_timeout(300)
         return page.evaluate("window.__whileDetached")
 
-    t.check(plan_reset_works(), "mounted: evcc-plan-reset clears the local plan state")
+    t.check(plan_reset_works(), "mounted: evcc-plan-reset lets the plan inputs follow HA again")
 
     detached = remount()
     t.check(detached["interval"] is False, "detached: the countdown interval is stopped", json.dumps(detached))
@@ -1845,6 +1845,35 @@ def interactions(browser, port, t):
     page.wait_for_timeout(300)
     t.check(page.evaluate("window.__card._planState.openwb?.time") == "2026-09-19T07:30",
             "a typed plan time survives the deferred render", str(page.evaluate("window.__card._planState.openwb?.time")))
+    done(page)
+
+    # --- the plan inputs follow HA until the user changes one --------------------
+    # ha-evcc may report a saved plan only up to a minute later (it polls evcc).
+    # The inputs neither jump back to the plan HA still reports nor stay apart
+    # from evcc once it reports the new one.
+    t.group("interaction - plan inputs follow HA")
+    push = lambda ch: page.evaluate("""(ch) => { const st = { ...window.__hass.states };
+      for (const [id, v] of Object.entries(ch)) st[id] = { ...st[id], state: v };
+      window.__hass.states = st; window.__card.hass = { ...window.__hass, states: st }; }""", ch)
+    time_in = lambda: page.locator(in_card("input.plan-time-input")).input_value()
+    soc_in  = lambda: page.evaluate("window.__card._planState.openwb?.soc")
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]})
+    push({"sensor.evcc_openwb_effective_plan_time": "2026-09-20T06:00:00+02:00", "sensor.evcc_openwb_effective_plan_soc": "60"})
+    page.wait_for_timeout(300)
+    t.check(time_in() == "2026-09-20T06:00" and soc_in() == 60,
+            "untouched inputs follow a plan that changes in evcc", f"{time_in()} {soc_in()}")
+    page.locator(in_card("input.plan-time-input")).fill("2026-09-19T09:15"); page.wait_for_timeout(200)
+    push({"sensor.evcc_openwb_effective_plan_soc": "70"}); page.wait_for_timeout(300)
+    t.check(time_in() == "2026-09-19T09:15", "a typed time is not overwritten by a change from HA", time_in())
+    page.locator(in_card("button.plan-btn.save")).click()
+    page.wait_for_timeout(2500)
+    t.check(time_in() == "2026-09-19T09:15", "saved, HA still on the old plan: the inputs keep the saved values", time_in())
+    push({"sensor.evcc_openwb_effective_plan_time": "2026-09-19T09:15:00+02:00"}); page.wait_for_timeout(300)
+    t.check(time_in() == "2026-09-19T09:15" and soc_in() == 70,
+            "HA reports the saved plan: the inputs show it", f"{time_in()} {soc_in()}")
+    push({"sensor.evcc_openwb_effective_plan_time": "2026-09-21T05:30:00+02:00"}); page.wait_for_timeout(300)
+    t.check(time_in() == "2026-09-21T05:30", "and follow HA again after the save", time_in())
     done(page)
 
     # --- the charging bar outlives the render, so its pulse just goes on --------------

@@ -43,7 +43,7 @@ export const planningView = {
     const vehicleAttr        = vehicleAttrs.vehicle ?? null;
 
     if (!this._planState[lpName]) {
-      this._planState[lpName] = { soc: null, energy: null, kind: null, time: null, vehicle: null };
+      this._planState[lpName] = { soc: null, energy: null, kind: null, time: null, vehicle: null, src: null, dirty: false };
     }
     // evcc plans a vehicle with a SoC and a capacity in percent, everything
     // else (guest vehicle, a vehicle without SoC) on the loadpoint in kWh.
@@ -51,6 +51,18 @@ export const planningView = {
     const maxEnergy = this._planMaxEnergy(ents);
     const planState = this._planState[lpName];
     if (planState.kind !== kind) { planState.kind = kind; planState.energy = null; }
+    // The inputs follow what HA reports until the user changes one (`dirty`).
+    // A save or delete makes them follow again; HA may report the new plan
+    // up to a minute later (ha-evcc polls evcc), and up to then the values typed
+    // stay. `src` is what HA reported at the last render, so only a change
+    // after that point fills the inputs anew.
+    const src = [planTime, planSoc, ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : "",
+      vehicleEntityId ? stateVal(this._hass, vehicleEntityId) : "", vehicleAttr?.limitSoc ?? "",
+      ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : ""].join("|");
+    if (!planState.dirty && planState.src != null && planState.src !== src) {
+      planState.soc = null; planState.time = null; planState.energy = null;
+    }
+    planState.src = src;
     if (kind === "energy" && planState.energy == null) {
       // The saved target from ha-evcc; while its sensor is off (ha-evcc creates
       // it disabled) the value this card sent last, rather than 10 kWh (#207).
@@ -110,8 +122,9 @@ export const planningView = {
 
     if (allOptions.includes(currentVehicleId)) {
       if (this._planState[lpName].vehicle && this._planState[lpName].vehicle !== currentVehicleId) {
-        this._planState[lpName].soc  = null;
-        this._planState[lpName].time = null;
+        this._planState[lpName].soc   = null;
+        this._planState[lpName].time  = null;
+        this._planState[lpName].dirty = false;
       }
       this._planState[lpName].vehicle = currentVehicleId;
     }
@@ -662,7 +675,7 @@ export const planningView = {
         const lpName = input.dataset.lp;
         const energy = input.dataset.kind === "energy";
         const val    = parseInt(input.value, 10);
-        if (this._planState[lpName]) this._planState[lpName][energy ? "energy" : "soc"] = val;
+        if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true });
         const span = input.nextElementSibling;
         if (span) span.textContent = `${val} ${energy ? "kWh" : "%"}`;
       });
@@ -697,7 +710,7 @@ export const planningView = {
           unit:  energy ? "kWh" : "%",
           value: parseInt(input?.value, 10),
           onApply: (val) => {
-            if (this._planState[lpName]) this._planState[lpName][energy ? "energy" : "soc"] = val;
+            if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true });
             this._requestPlanPreview(lpName);
           },
         });
@@ -707,7 +720,7 @@ export const planningView = {
     this._fresh("input.plan-time-input").forEach(input => {
       input.addEventListener("change", () => {
         const lpName = input.dataset.lp;
-        if (this._planState[lpName]) this._planState[lpName].time = input.value;
+        if (this._planState[lpName]) Object.assign(this._planState[lpName], { time: input.value, dirty: true });
         // The debounce first, so the render below finds it pending and asks
         // for no preview of its own; the note and the locked button follow
         // the time at once.
@@ -725,6 +738,7 @@ export const planningView = {
           this._planState[lpName].vehicle = val;
           this._planState[lpName].soc     = null;
           this._planState[lpName].time    = null;
+          this._planState[lpName].dirty   = false;
         }
         if (eid && this._hass) {
           this._setSelectOption(eid, val);
