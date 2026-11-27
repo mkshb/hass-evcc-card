@@ -812,14 +812,14 @@ export const planningView = {
         };
         if (vehicleDbId) {
           this._deleteVehiclePlan(vehicleDbId)
-            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null } })); })
+            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null, cleared: true } })); })
             .catch(e => console.warn("[evcc-card] delete plan:", e));
         } else {
           // Deleting works without a kWh target, it only needs the evcc index.
           const lpIdx = this._lpIndex(lpName);
           if (lpIdx == null) { console.warn("[evcc-card] delete plan: no loadpoint index for", lpName); return; }
           this._deleteLoadpointPlan(lpIdx)
-            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null } })); })
+            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null, cleared: true } })); })
             .catch(e => console.warn("[evcc-card] delete plan:", e));
         }
       });

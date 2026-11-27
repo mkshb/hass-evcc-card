@@ -91,15 +91,18 @@ export class EvccCard extends HTMLElement {
         if (e.detail.energy > 0) this._planEnergySent[lpName] = e.detail.energy;
         else delete this._planEnergySent[lpName];
       }
-      // A plan was saved or deleted: the inputs keep their values and follow
-      // HA again from its next change (see _renderPlanBlock), so they neither
-      // jump back to the plan HA still reports nor stay apart from evcc.
+      // A plan was saved: the inputs keep their values and follow HA again from
+      // its next change (see _renderPlanBlock), so they neither jump back to
+      // the plan HA still reports nor stay apart from evcc. A deleted plan
+      // (`cleared`) leaves nothing to keep: the inputs are filled anew at once,
+      // a kWh target too, whose sensor ha-evcc creates disabled (#207).
+      const clean = st => { st.dirty = false; if (e.detail?.cleared) Object.assign(st, { soc: null, time: null, energy: null }); };
       if (lpName) {
-        if (this._planState[lpName]) this._planState[lpName].dirty = false;
+        if (this._planState[lpName]) clean(this._planState[lpName]);
         clearTimeout(this._planPreviewDebounce[lpName]);
         delete this._planPreviewDebounce[lpName];
       } else {
-        for (const st of Object.values(this._planState)) st.dirty = false;
+        for (const st of Object.values(this._planState)) clean(st);
         for (const k of Object.keys(this._planPreviewDebounce)) clearTimeout(this._planPreviewDebounce[k]);
         this._planPreviewDebounce = {};
       }
