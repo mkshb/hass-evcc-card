@@ -1,4 +1,4 @@
-import { stateVal, attr, isOn, isLive } from "../utils/state.js";
+import { stateVal, attr, isOn, isLive, numVal } from "../utils/state.js";
 import { escHtml, escAttr } from "../utils/html.js";
 import { evccDate, fmtPrice } from "../utils/format.js";
 import { AXIS_FONT } from "../components/chart-px.js";
@@ -156,13 +156,16 @@ export const batteryView = {
   },
 
   _renderBattStatus(site, forecast) {
-    const soc     = parseFloat(stateVal(this._hass, site.battery_soc)) || 0;
+    // While HA has no charge level (evcc not reached) the status says so with
+    // a dash instead of an empty battery at 0 %.
+    const socRaw  = numVal(this._hass, site.battery_soc);
+    const soc     = socRaw ?? 0;
     const power   = site.battery_power ? parseFloat(stateVal(this._hass, site.battery_power)) : NaN;
     const cap     = site.battery_capacity ? parseFloat(stateVal(this._hass, site.battery_capacity)) : NaN;
     const devices = this._battDevices(site);
-    const color   = this._battSocColor(soc);
+    const color   = socRaw === null ? "var(--secondary-text-color)" : this._battSocColor(soc);
 
-    const energy = cap > 0
+    const energy = cap > 0 && socRaw !== null
       ? `<div class="batt-stat"${moreInfo(site.battery_capacity)}><span class="batt-stat-label">${this._t("battEnergy")}</span><span class="batt-stat-val">${this._t("battOfTotal", { val: this._battNum(soc / 100 * cap), total: `${this._battNum(cap)} kWh` })}</span></div>`
       : "";
     const powerHtml = !isNaN(power)
@@ -187,7 +190,7 @@ export const batteryView = {
       <div class="batt-status">
         <div class="batt-status-main">
           <span class="batt-status-icon" style="color:${color}"${moreInfo(site.battery_soc)}>${icon(MDI.battery, 32, color)}</span>
-          <span class="batt-status-soc" style="color:${color}"${moreInfo(site.battery_soc)}>${Math.round(soc)} %</span>
+          <span class="batt-status-soc" style="color:${color}"${moreInfo(site.battery_soc)}>${socRaw === null ? "–" : `${Math.round(soc)} %`}</span>
           <div class="batt-status-stats">${energy}${powerHtml}</div>
         </div>
         <div class="batt-soc-bar"><span style="width:${Math.min(soc, 100)}%;background:${color}"></span></div>

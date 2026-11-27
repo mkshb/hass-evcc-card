@@ -256,6 +256,30 @@ def render_smoke(browser, port, t):
     t.check(page.evaluate("window.__card.shadowRoot.adoptedStyleSheets.length") == 1, "re-renders keep a single adopted sheet")
     done(page)
 
+    # A sensor without a value (evcc not reached) reads as nothing, not as 0 %
+    # or NaN: the charge levels, the temperature of the heat pump and the
+    # charging power, in every mode that shows them.
+    t.group("render - values that are not there")
+    gone = {"sensor.evcc_battery_soc": "unavailable", "sensor.evcc_openwb_vehicle_soc": "unavailable",
+            "sensor.evcc_wp_vehicle_soc": "unknown", "sensor.evcc_openwb_charge_power": "unavailable"}
+    text = lambda page: page.evaluate("window.__card.shadowRoot.textContent.replace(/\\s+/g, ' ')")
+    for mode, bad, extra in (
+            ("loadpoint", ["NaN", "56 %"], lambda p: p.locator(in_card('[data-live-type="soc-pct"]')).inner_text().strip().startswith("–")
+                                                  and p.locator(in_card(".power-value")).inner_text().strip().startswith("–")),
+            ("battery",   ["NaN", " von "], lambda p: p.locator(in_card(".batt-status-soc")).inner_text().strip() == "–"),
+            ("flow",      ["NaN", " 0 % ", " 0 °C"], None),
+            ("grid",      ["NaN", " · 0 %", " · 0 °C"], None),
+            ("site",      ["NaN", " – 0 %", " – 0 °C"], None)):
+        page = new_page(browser, 480, 1800)
+        cfg = {"mode": mode, "loadpoint": "openwb"} if mode == "loadpoint" else {"mode": mode}
+        errors = open_card(page, port, config=cfg, set=gone, battery_ext=(mode == "battery"))
+        page.evaluate("() => window.__card._updateLiveValues()")
+        txt = text(page)
+        found = [b for b in bad if b in txt]
+        t.check(not errors and not found and (extra is None or extra(page)),
+                f"{mode}: a missing value shows no 0 % and no NaN", f"{found} {'; '.join(errors)[:120]} {txt[:240]}")
+        done(page)
+
 
 
 def min_version(browser, port, t):

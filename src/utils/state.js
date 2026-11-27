@@ -2,6 +2,13 @@ export function stateVal(hass, entityId) {
   return hass.states[entityId]?.state ?? null;
 }
 
+// The state as a number, or null while the entity has none (unavailable,
+// unknown, missing): a value that is not there reads as nothing, not as 0.
+export function numVal(hass, entityId) {
+  const v = entityId ? parseFloat(stateVal(hass, entityId)) : NaN;
+  return Number.isFinite(v) ? v : null;
+}
+
 export function attr(hass, entityId, key) {
   return hass.states[entityId]?.attributes?.[key] ?? null;
 }

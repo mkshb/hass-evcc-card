@@ -1,6 +1,6 @@
 import { detectIntegration, discoverEntities, installedPrefixes, selectLoadpoints, partitionDisabledLoadpoints, isLoadpointDisabled } from "./core/entity-discovery.js";
 import { CARD_SIZES, CARD_SIZE_DETAILS, CARD_SIZE_FOOTER, RENDER_ATTRS, SINGLE_LOADPOINT_MODES, normalizeStatsPeriod, validateCardConfig, loadpointFilter } from "./core/constants.js";
-import { stateVal, unitStr } from "./utils/state.js";
+import { unitStr, numVal } from "./utils/state.js";
 import { escHtml } from "./utils/html.js";
 import { morphInto } from "./utils/morph.js";
 import { socFillGradient, fmtCountdownFromISO } from "./utils/format.js";
@@ -654,16 +654,17 @@ export class EvccCard extends HTMLElement {
       if (!entityId) return;
 
       if (type === "soc-fill") {
-        const soc      = parseFloat(stateVal(this._hass, entityId)) || 0;
+        const soc      = numVal(this._hass, entityId) ?? 0;
         const minSoc   = parseFloat(el.dataset.minSoc)   || 0;
         const limitSoc = parseFloat(el.dataset.limitSoc) || 100;
         el.style.width      = `${soc}%`;
         el.style.background = socFillGradient(soc, minSoc, limitSoc);
       } else if (type === "soc-pct") {
-        const soc = parseFloat(stateVal(this._hass, entityId)) || 0;
-        el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M15.67,4H14V2H10V4H8.33C7.6,4 7,4.6 7,5.33V20.67C7,21.4 7.6,22 8.33,22H15.67C16.4,22 17,21.4 17,20.67V5.33C17,4.6 16.4,4 15.67,4M13,18H11V16H9L12,11V14H14L13,18Z"/></svg> ${Math.round(soc)} ${escHtml(unitStr(this._hass, entityId))}`;
+        const soc = numVal(this._hass, entityId);
+        el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M15.67,4H14V2H10V4H8.33C7.6,4 7,4.6 7,5.33V20.67C7,21.4 7.6,22 8.33,22H15.67C16.4,22 17,21.4 17,20.67V5.33C17,4.6 16.4,4 15.67,4M13,18H11V16H9L12,11V14H14L13,18Z"/></svg> ${soc === null ? "–" : Math.round(soc)} ${escHtml(unitStr(this._hass, entityId))}`;
       } else if (type === "power") {
-        el.textContent = `${parseFloat(stateVal(this._hass, entityId)).toFixed(1)} ${unitStr(this._hass, entityId)}`;
+        const power = numVal(this._hass, entityId);
+        el.textContent = `${power === null ? "–" : power.toFixed(1)} ${unitStr(this._hass, entityId)}`;
       }
     });
   }

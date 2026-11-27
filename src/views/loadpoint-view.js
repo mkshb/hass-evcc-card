@@ -1,6 +1,6 @@
 import { SMART_MODE_ICON, CHARGE_MODES, loadpointOption } from "../core/constants.js";
 import { isLoadpointDisabled } from "../core/entity-discovery.js";
-import { stateVal, attr, unitStr, isOn } from "../utils/state.js";
+import { stateVal, attr, unitStr, isOn, numVal } from "../utils/state.js";
 import { fmtNum, fmtPrice, priceCurrency, fmtClock, fmtDuration, fmtRemainingDuration, evccDate, fmtCountdownFromISO, fmtCountdownFromTimestamp, socFillGradient, socTrackBg } from "../utils/format.js";
 import { escHtml, escAttr } from "../utils/html.js";
 
@@ -503,7 +503,8 @@ export const loadpointView = {
     // Without a SoC evcc shows the energy charged instead, on a bar that runs up
     // to the plan or the energy limit (Vehicles/Soc.vue); the SoC markers go.
     const socBased = this._socBasedCharging(ents);
-    const soc   = socBased && ents.vehicle_soc ? parseFloat(stateVal(this._hass, ents.vehicle_soc)) || 0 : null;
+    const socV  = numVal(this._hass, ents.vehicle_soc);
+    const soc   = socBased && ents.vehicle_soc ? socV ?? 0 : null;
     const range = socBased && ents.vehicle_range
       ? Math.round(parseFloat(stateVal(this._hass, ents.vehicle_range))) : null;
     const kwh     = id => { const v = id ? parseFloat(stateVal(this._hass, id)) : NaN; return v > 0 ? v : 0; };
@@ -553,7 +554,7 @@ export const loadpointView = {
       <div class="soc-section">
         <div class="soc-label-row">
           ${vehiclePick}
-          ${soc !== null ? `<span data-live-entity="${ents.vehicle_soc}" data-live-type="soc-pct"${moreInfo(ents.vehicle_soc)}><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="var(--secondary-text-color)"><path d="M15.67,4H14V2H10V4H8.33C7.6,4 7,4.6 7,5.33V20.67C7,21.4 7.6,22 8.33,22H15.67C16.4,22 17,21.4 17,20.67V5.33C17,4.6 16.4,4 15.67,4M13,18H11V16H9L12,11V14H14L13,18Z"/></svg> ${Math.round(soc)} ${escHtml(unitStr(this._hass, ents.vehicle_soc))}</span>` : ""}
+          ${soc !== null ? `<span data-live-entity="${ents.vehicle_soc}" data-live-type="soc-pct"${moreInfo(ents.vehicle_soc)}><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="var(--secondary-text-color)"><path d="M15.67,4H14V2H10V4H8.33C7.6,4 7,4.6 7,5.33V20.67C7,21.4 7.6,22 8.33,22H15.67C16.4,22 17,21.4 17,20.67V5.33C17,4.6 16.4,4 15.67,4M13,18H11V16H9L12,11V14H14L13,18Z"/></svg> ${socV === null ? "–" : Math.round(soc)} ${escHtml(unitStr(this._hass, ents.vehicle_soc))}</span>` : ""}
           ${charged !== null ? `<span${moreInfo(ents.charged_energy || ents.session_energy)}>${this._t("charged")} ${fmtNum(charged, 1)} kWh</span>` : ""}
           ${range !== null ? `<span${moreInfo(ents.vehicle_range)}><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="var(--secondary-text-color)"><path d="M11.5 0L9 8H11V16H13V8H15L11.5 0M3 18V20H21V18L11.5 16L3 18Z"/></svg> ${range} km</span>` : ""}
         </div>
@@ -581,7 +582,8 @@ export const loadpointView = {
 
   _renderPowerRow(ents, charging) {
     if (!ents.charge_power) return "";
-    const power = parseFloat(stateVal(this._hass, ents.charge_power)).toFixed(1);
+    const powerV = numVal(this._hass, ents.charge_power);
+    const power  = powerV !== null ? powerV.toFixed(1) : "–";
     const unit  = unitStr(this._hass, ents.charge_power);
 
     // Phase current sensors (measured values). ha-evcc creates them disabled;
