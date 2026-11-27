@@ -4717,6 +4717,29 @@ def optimizer_mode(browser, port, t):
             and page2.locator(in_card("button.batt-discharge-toggle[data-entity='switch.evcc_optimizer']")).count() == 0,
             "the optimizer switch unavailable: the plan stays, no note that it is off", str(text(page2, ".opt-note")))
     done(page2)
+    # Switched on, the optimizer computes its first plan at once, the way the
+    # grid limits do: evcc's optimize button where ha-evcc has it, else the
+    # plan is asked for again after a few seconds. Switched off, nothing runs.
+    opt_calls = lambda p: p.evaluate("window.__hass.wsCalls.filter(m => m.type === 'evcc_intg/optimizer').length")
+    page2, errors = opt_page(automatic="disabled", battery_ext=True, optimize=True)
+    click(page2, "button.batt-discharge-toggle[data-entity='switch.evcc_optimizer']"); page2.wait_for_timeout(500)
+    calls = [(c["domain"], c["service"], c["data"].get("entity_id")) for c in svc(page2)]
+    t.check(calls[-2:] == [("switch", "turn_on", "switch.evcc_optimizer"), ("button", "press", "button.evcc_optimize")],
+            "switched on with evcc's optimize button: the button is pressed", json.dumps(calls[-3:]))
+    done(page2)
+    page2, errors = opt_page(automatic="disabled")
+    click(page2, "button.batt-discharge-toggle[data-entity='switch.evcc_optimizer']"); page2.wait_for_timeout(500)
+    n = opt_calls(page2)
+    page2.wait_for_timeout(3200)
+    t.check(opt_calls(page2) > n and not any(c["domain"] == "button" for c in svc(page2)),
+            "switched on without the button: the plan is asked for again after a few seconds, not from the cache", f"{n} -> {opt_calls(page2)}")
+    done(page2)
+    page2, errors = opt_page(automatic="full", battery_ext=True, optimize=True)
+    n = opt_calls(page2)
+    page2.evaluate("window.__card._toggleEntity('switch', 'switch.evcc_optimizer', true)"); page2.wait_for_timeout(3600)
+    t.check(not any(c["domain"] == "button" for c in svc(page2)) and opt_calls(page2) == n,
+            "switched off: no optimize run and no extra request", f"{n} -> {opt_calls(page2)}, {json.dumps(svc(page2)[-2:])}")
+    done(page2)
     t.check(page.locator(in_card(".opt-auto")).count() == 0, "without ha-evcc's select no automatic control")
 
     t.group("optimizer - legend")

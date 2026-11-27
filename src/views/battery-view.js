@@ -262,9 +262,21 @@ export const batteryView = {
   // there is one (evcc before 0.317 does not compute again on its own, a later
   // one starts a second run that only repeats its own), and the forecast is
   // asked for again; an answer that has not changed draws nothing (_wsFetch).
+  // The optimizer switched on, in the battery and the optimizer mode alike,
+  // computes its first plan the same way, instead of the card serving the
+  // answer from when it was off until the next refresh.
   _battForecastWritten(entityId, call) {
     const site = this._cachedEntities?.site;
-    if (this._config.mode !== "battery" || !site || !this._hasCmd("optimizer")) return;
+    if (!site || !this._hasCmd("optimizer")) return;
+    if (entityId === site.optimizer && this._expected[entityId]?.value === "on"
+        && (this._config.mode === "battery" || this._config.mode === "optimizer")) {
+      Promise.resolve(call).then(() => {
+        if (isLive(this._hass, site.optimize)) this._battOptimize(site.optimize);
+        else this._battForecastRecheck();
+      }, () => {});
+      return;
+    }
+    if (this._config.mode !== "battery") return;
     if (entityId !== site.battery_grid_charge_limit && entityId !== site.battery_grid_discharge) return;
     Promise.resolve(call).then(() => {
       if (this._battForecast() && isLive(this._hass, site.optimize)) this._battOptimize(site.optimize);
