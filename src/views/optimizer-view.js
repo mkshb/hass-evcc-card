@@ -524,7 +524,9 @@ export const optimizerView = {
         l.botKw = downW > 50 ? Math.ceil(downW / 1000 / l.unit) * l.unit : 0;
         l.axis = [];
         for (let v = -l.botKw; v <= l.topKw + 1e-9; v += l.unit) {
-          l.axis.push([v * 1000, Math.abs(v - l.topKw) < 1e-9 ? `${this._battNum(v)} kW` : this._battNum(v)]);
+          // v || 0: the loop starts at -0 when nothing goes below zero, which
+          // toLocaleString writes as "-0".
+          l.axis.push([v * 1000, Math.abs(v - l.topKw) < 1e-9 ? `${this._battNum(v || 0)} kW` : this._battNum(v || 0)]);
         }
       } else {
         l.axis = (l.h >= 70 ? [0, 25, 50, 75, 100] : [0, 50, 100]).map(v => [v, String(v)]);

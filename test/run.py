@@ -4917,6 +4917,15 @@ def optimizer_mode(browser, port, t):
     t.check(page.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('.opt-bars, .opt-line')].map(e => e.dataset.series)") == ["vehicle:0", "battery:0", "battery:0", "grid"],
             "their areas and lines are gone", str(page.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('.opt-bars, .opt-line')].map(e => e.dataset.series)")))
     t.check(kw == "4 kW" and scale() == "3 kW", "the scale follows what is left", f"{kw} -> {scale()}")
+    # Nothing left below zero: the axis starts at 0, written 0, not -0.
+    page2, _ = opt_page()
+    for name in ("WP", "openWB (EX30)", "Speicher", "PV-Prognose", "Netz"):
+        page2.evaluate(f"() => [...window.__card.shadowRoot.querySelectorAll('button.opt-leg')].find(b => b.textContent.trim() === {json.dumps(name)}).click()")
+        settle(page2)
+    labels = page2.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('.opt-chart-svg text')].map(e => e.textContent.trim())")
+    t.check("0" in labels and not any(x.startswith("-0") or x.startswith("−0") for x in labels),
+            "a power lane without negative values starts its axis at 0, not -0", str(labels[:12]))
+    done(page2)
     t.check("Verbrauch" in text(page, ".opt-detail .opt-dk"), "the values under the chart keep every series")
     page.evaluate("() => { const c = window.__card; c._lastRenderKey = null; c._render(); }")
     settle(page)
