@@ -45,7 +45,7 @@ export const loadpointView = {
         ${this._renderSliders(ents)}
         ${this._renderCurrentBlock(ents, lpName)}
         ${this._renderToggles(ents)}
-        ${noPlan ? "" : this._renderPlanBlock(lpName, ents)}
+        ${noPlan ? "" : this._renderPlanBlock(lpName, ents, false, { vehicleSelect: false })}
         ${this._renderSessionInfo(ents, charging)}
       </div>
     `;
@@ -59,7 +59,8 @@ export const loadpointView = {
     const noPlan      = loadpointOption(this._config, "no_plan", lpName);
     const noPv        = loadpointOption(this._config, "no_pv", lpName);
 
-    if (this._tabState[lpName] === undefined) this._tabState[lpName] = 0;
+    // With `no_plan` the plan tab goes; the tabs keep their numbers.
+    if (this._tabState[lpName] === undefined || (noPlan && this._tabState[lpName] === 2)) this._tabState[lpName] = 0;
     const activeTab = this._tabState[lpName];
 
     const tabs = [
@@ -71,7 +72,7 @@ export const loadpointView = {
 
     const tabBar = `
       <div class="compact-tabs">
-        ${tabs.map((tab, i) => `
+        ${tabs.map((tab, i) => noPlan && tab.key === "tabPlan" ? "" : `
           <button class="compact-tab ${activeTab === i ? "active" : ""}"
                   data-lp="${escAttr(lpName)}" data-tab="${i}">
             <span class="compact-tab-icon">${tab.icon}</span>
@@ -92,7 +93,7 @@ export const loadpointView = {
         ${this._renderToggles(ents)}
       </div>`,
       `<div class="compact-panel" ${activeTab !== 2 ? 'hidden' : ''}>
-        ${noPlan ? "" : this._renderPlanBlock(lpName, ents)}
+        ${noPlan ? "" : this._renderPlanBlock(lpName, ents, false, { vehicleSelect: false })}
       </div>`,
       `<div class="compact-panel" ${activeTab !== 3 ? 'hidden' : ''}>
         ${this._renderSessionInfo(ents, charging)}
@@ -483,7 +484,21 @@ export const loadpointView = {
     const validName    = vehicleName && vehicleName !== "null" ? vehicleName
                        : guest ? this._t("vehicleGuest") : null;
 
-    if (!ents.vehicle_soc && !validName) return "";
+    // The vehicle is picked where it is named, as in evcc (Vehicles/Title.vue):
+    // the name is the select of the loadpoint's vehicle, independent of the
+    // plan, and offers a vehicle also while none is assigned. Heating
+    // loadpoints have no vehicle to pick.
+    const choices = this._isHeatingLoadpoint(ents) ? null : this._vehicleChoices(ents);
+    if (!ents.vehicle_soc && !validName && !choices) return "";
+    const carIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="var(--secondary-text-color)"><path d="M5,11L6.5,6.5H17.5L19,11M17.5,16A1.5,1.5 0 0,1 16,14.5A1.5,1.5 0 0,1 17.5,13A1.5,1.5 0 0,1 19,14.5A1.5,1.5 0 0,1 17.5,16M6.5,16A1.5,1.5 0 0,1 5,14.5A1.5,1.5 0 0,1 6.5,13A1.5,1.5 0 0,1 8,14.5A1.5,1.5 0 0,1 6.5,16M18.92,6C18.72,5.42 18.16,5 17.5,5H6.5C5.84,5 5.28,5.42 5.08,6L3,12V20A1,1 0 0,0 4,21H5A1,1 0 0,0 6,20V19H18V20A1,1 0 0,0 19,21H20A1,1 0 0,0 21,20V12L18.92,6Z"/></svg>`;
+    // The name and its caret are what shows; the select lies invisible on top
+    // of them, so the caret sits next to the name and not after the widest
+    // option, and the browser's own list opens on a tap.
+    const vehiclePick = choices ? `
+          <span class="vehicle-pick">${carIcon}<span class="vehicle-pick-name">${escHtml(choices.options.find(o => o.id === choices.current)?.name ?? "")}</span><svg class="vehicle-caret" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z"/></svg><select class="vehicle-select" data-entity="${choices.entityId}" data-lp="${escAttr(lpName)}" aria-label="${escAttr(this._t("vehicle"))}">${
+            choices.options.map(o => `<option value="${escAttr(o.id)}"${o.id === choices.current ? " selected" : ""}>${escHtml(o.name)}</option>`).join("")
+          }</select></span>`
+      : validName ? `<span class="vehicle-name"${moreInfo(ents.vehicle_name)}>${carIcon} ${escHtml(validName)}</span>` : "";
 
     // Without a SoC evcc shows the energy charged instead, on a bar that runs up
     // to the plan or the energy limit (Vehicles/Soc.vue); the SoC markers go.
@@ -537,7 +552,7 @@ export const loadpointView = {
     return `
       <div class="soc-section">
         <div class="soc-label-row">
-          ${validName ? `<span class="vehicle-name"${moreInfo(ents.vehicle_name)}><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="var(--secondary-text-color)"><path d="M5,11L6.5,6.5H17.5L19,11M17.5,16A1.5,1.5 0 0,1 16,14.5A1.5,1.5 0 0,1 17.5,13A1.5,1.5 0 0,1 19,14.5A1.5,1.5 0 0,1 17.5,16M6.5,16A1.5,1.5 0 0,1 5,14.5A1.5,1.5 0 0,1 6.5,13A1.5,1.5 0 0,1 8,14.5A1.5,1.5 0 0,1 6.5,16M18.92,6C18.72,5.42 18.16,5 17.5,5H6.5C5.84,5 5.28,5.42 5.08,6L3,12V20A1,1 0 0,0 4,21H5A1,1 0 0,0 6,20V19H18V20A1,1 0 0,0 19,21H20A1,1 0 0,0 21,20V12L18.92,6Z"/></svg> ${escHtml(validName)}</span>` : ""}
+          ${vehiclePick}
           ${soc !== null ? `<span data-live-entity="${ents.vehicle_soc}" data-live-type="soc-pct"${moreInfo(ents.vehicle_soc)}><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="var(--secondary-text-color)"><path d="M15.67,4H14V2H10V4H8.33C7.6,4 7,4.6 7,5.33V20.67C7,21.4 7.6,22 8.33,22H15.67C16.4,22 17,21.4 17,20.67V5.33C17,4.6 16.4,4 15.67,4M13,18H11V16H9L12,11V14H14L13,18Z"/></svg> ${Math.round(soc)} ${escHtml(unitStr(this._hass, ents.vehicle_soc))}</span>` : ""}
           ${charged !== null ? `<span${moreInfo(ents.charged_energy || ents.session_energy)}>${this._t("charged")} ${fmtNum(charged, 1)} kWh</span>` : ""}
           ${range !== null ? `<span${moreInfo(ents.vehicle_range)}><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="var(--secondary-text-color)"><path d="M11.5 0L9 8H11V16H13V8H15L11.5 0M3 18V20H21V18L11.5 16L3 18Z"/></svg> ${range} km</span>` : ""}
@@ -756,6 +771,15 @@ export const loadpointView = {
   // the mode buttons, the entity toggles and the phase buttons. Called by
   // _attachListeners() after every render.
   _attachLoadpointListeners() {
+    // The vehicle select in the header: evcc assigns the vehicle, the plan
+    // block below follows it (_renderPlanBlock resets its inputs).
+    this._fresh("select.vehicle-select").forEach(sel => {
+      sel.addEventListener("change", () => {
+        this._setSelectOption(sel.dataset.entity, sel.value);
+        this._lastRenderKey = null; this._render();
+        if (this._planState[sel.dataset.lp]) this._requestPlanPreview(sel.dataset.lp);
+      });
+    });
     this._fresh("[data-lp-current-toggle]").forEach(btn => {
       btn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -817,8 +841,10 @@ export const loadpointView = {
         this._tabState[lpName] = tabIdx;
 
         const block = btn.closest("[data-lp-compact]");
-        block.querySelectorAll("button.compact-tab").forEach((b, i) =>
-          b.classList.toggle("active", i === tabIdx));
+        // By the tab's number, not its place: with `no_plan` the plan tab is
+        // left out and the ones after it move up.
+        block.querySelectorAll("button.compact-tab").forEach(b =>
+          b.classList.toggle("active", parseInt(b.dataset.tab) === tabIdx));
         block.querySelectorAll(".compact-panel").forEach((p, i) =>
           i === tabIdx ? p.removeAttribute("hidden") : p.setAttribute("hidden", ""));
       });
@@ -959,6 +985,12 @@ export const loadpointCss = `
         font-size: .85rem; margin-bottom: 6px; color: var(--secondary-text-color);
       }
       .vehicle-name { font-weight: 500; color: var(--primary-text-color); }
+      .vehicle-pick { position: relative; display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-weight: 500; color: var(--primary-text-color); cursor: pointer; }
+      .vehicle-pick svg { flex: none; }
+      .vehicle-pick-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .vehicle-caret { color: var(--secondary-text-color); margin-left: -2px; }
+      select.vehicle-select { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; font: inherit; }
+      .vehicle-pick:has(select:focus-visible) { outline: 2px solid var(--primary-color); outline-offset: 2px; border-radius: 4px; }
       .smart-cost-row { display: flex; justify-content: flex-end; margin-top: 4px; }
       .boost-activate-row { display: flex; justify-content: flex-start; margin-top: 6px; margin-bottom: 2px; }
       .boost-activate-btn {

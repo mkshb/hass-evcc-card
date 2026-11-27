@@ -1726,7 +1726,6 @@ def interactions(browser, port, t):
     expected = {
         ".power-value":                 "sensor.evcc_openwb_charge_power",
         ".power-current":               "sensor.evcc_openwb_charge_currents_0",
-        ".vehicle-name":                "select.evcc_openwb_vehicle_name",
         '[data-live-type="soc-pct"]':   "sensor.evcc_openwb_vehicle_soc",
         ".lp-badge":                    "binary_sensor.evcc_openwb_charging",
         ".lp-remaining":                "sensor.evcc_openwb_charge_remaining_duration",
@@ -1877,12 +1876,12 @@ def interactions(browser, port, t):
     page.wait_for_timeout(50)
     r2 = page.evaluate("""() => { const c = window.__card; return { pending: c._pendingRender, focused: c._inputFocused }; }""")
     t.check(not r2["pending"] and r2["focused"] is None, "blur runs the deferred render and lifts the guard", json.dumps(r2))
-    sel = page.locator(in_card("select.plan-vehicle-select")).first
+    sel = page.locator(in_card("select.vehicle-select")).first
     if sel.count():
         sel.focus()
-        r = same_after_render("select.plan-vehicle-select")
+        r = same_after_render("select.vehicle-select")
         t.check(r["same"] and r["pending"], "a focused vehicle select keeps its element through a render", json.dumps(r))
-        page.evaluate("""() => { const s = window.__card.shadowRoot.querySelector('select.plan-vehicle-select');
+        page.evaluate("""() => { const s = window.__card.shadowRoot.querySelector('select.vehicle-select');
             s.dispatchEvent(new Event('change', { bubbles: true })); }""")
         page.wait_for_timeout(700)
         t.check(page.evaluate("!window.__card._pendingRender && !window.__card._inputFocused"),
@@ -2451,13 +2450,13 @@ def contracts(browser, port, t):
     page.locator(in_card("select.plan-precondition-select")).select_option("1800"); page.wait_for_timeout(400)
     t.check(last() == exp("select", "select_option", {"entity_id": "select.evcc_openwb_plan_strategy_precondition", "option": "1800"}),
             "preconditioning → select.select_option 1800", json.dumps(last()))
-    page.locator(in_card("select.plan-vehicle-select")).select_option("db:38"); page.wait_for_timeout(400)
+    page.locator(in_card("select.vehicle-select")).select_option("db:38"); page.wait_for_timeout(400)
     t.check(last() == exp("select", "select_option", {"entity_id": "select.evcc_openwb_vehicle_name", "option": "db:38"}),
             "vehicle select → select.select_option vehicle_name=db:38", json.dumps(last()))
-    page.locator(in_card("select.plan-vehicle-select")).select_option("null"); page.wait_for_timeout(400)
+    page.locator(in_card("select.vehicle-select")).select_option("null"); page.wait_for_timeout(400)
     t.check(last() == exp("select", "select_option", {"entity_id": "select.evcc_openwb_vehicle_name", "option": "null"}),
             "vehicle select: guest vehicle → select.select_option vehicle_name=null", json.dumps(last()))
-    page.locator(in_card("select.plan-vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
+    page.locator(in_card("select.vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
 
     # plan save: vehicle db:18, soc via panel, time via the datetime-local input
     page.locator(in_card("button.plan-soc-val")).click()
@@ -2473,7 +2472,7 @@ def contracts(browser, port, t):
     ctx = browser.new_context(viewport={"width": 480, "height": 1600}, timezone_id="America/New_York", locale=LOCALE)
     page = ctx.new_page()
     open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"})
-    page.locator(in_card("select.plan-vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
+    page.locator(in_card("select.vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
     page.locator(in_card("input.plan-time-input")).fill("2030-01-04T07:00"); page.wait_for_timeout(300)
     page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
     sent = last()
@@ -2556,10 +2555,11 @@ def contracts(browser, port, t):
     # ha-evcc's "null" is no vehicle assigned: with a car plugged in that is evcc's
     # guest vehicle, named so in the header and picked in the vehicle select;
     # unplugged it reads "no vehicle" and the header carries no name.
-    picked = lambda page: page.evaluate("""(() => { const s = window.__card.shadowRoot.querySelector('select.plan-vehicle-select');
+    picked = lambda page: page.evaluate("""(() => { const s = window.__card.shadowRoot.querySelector('select.vehicle-select, select.plan-vehicle-select');
         return s ? s.value + '=' + s.selectedOptions[0].textContent.trim() : null; })()""")
-    name = lambda page: page.evaluate("""(() => { const n = window.__card.shadowRoot.querySelector('.vehicle-name');
-        return n ? n.textContent.trim() : null; })()""")
+    name = lambda page: page.evaluate("""(() => { const r = window.__card.shadowRoot, s = r.querySelector('select.vehicle-select');
+        if (s) return s.selectedOptions[0]?.textContent.trim() ?? null;
+        const n = r.querySelector('.vehicle-name'); return n ? n.textContent.trim() : null; })()""")
     page = new_page(browser, 480, 1800)
     open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"]},
               set={"select.evcc_openwb_vehicle_name": "null", "sensor.evcc_openwb_vehicle_soc": "0"})
@@ -2593,7 +2593,96 @@ def contracts(browser, port, t):
     page = new_page(browser, 480, 1800)
     open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"]},
               set={"select.evcc_openwb_vehicle_name": "null", "binary_sensor.evcc_openwb_connected": "off"})
-    t.check(name(page) is None, "no car plugged in: no vehicle name in the header", repr(name(page)))
+    t.check(name(page) == "Kein Fahrzeug", "no car plugged in: the header offers the vehicles, Kein Fahrzeug picked (#221)", repr(name(page)))
+    done(page)
+
+    # #221: the vehicle is picked where it is named, as in evcc, also without
+    # the plan block. Loadpoint and compact have no second select in the plan
+    # block, the plan mode keeps its own; a heating loadpoint and a loadpoint
+    # without any vehicle in evcc show the name as before.
+    t.group("contracts - vehicle select in the header (#221)")
+    opts = lambda page: page.evaluate("""(() => { const s = window.__card.shadowRoot.querySelector('select.vehicle-select');
+        return s ? [...s.options].map(o => o.value + '=' + o.textContent.trim()) : null; })()""")
+    for mode in ("loadpoint", "compact"):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": mode, "loadpoint": "openwb", "no_plan": True})
+        got = opts(page)
+        t.check(not errors and got and len(got) == 3 and got[0] == "null=Gastfahrzeug" and got[1].startswith("db:18=")
+                and page.locator(in_card(".plan-block")).count() == 0,
+                f"{mode} with no_plan: the vehicle select sits in the header", json.dumps(got))
+        page.locator(in_card("select.vehicle-select")).select_option("db:38"); page.wait_for_timeout(400)
+        t.check(last() == exp("select", "select_option", {"entity_id": "select.evcc_openwb_vehicle_name", "option": "db:38"}),
+                f"{mode}: a pick assigns the vehicle in evcc", json.dumps(last()))
+        if mode == "compact":
+            tabs = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('button.compact-tab')].map(b => b.dataset.tab)")
+            t.check(tabs == ["0", "1", "3"], "compact with no_plan: no empty plan tab", json.dumps(tabs))
+            # The tab after the missing one is marked by its number, not its place.
+            page.locator(in_card('button.compact-tab[data-tab="3"]')).click(); page.wait_for_timeout(100)
+            got = page.evaluate("""(() => { const r = window.__card.shadowRoot;
+                return { active: [...r.querySelectorAll('button.compact-tab.active')].map(b => b.dataset.tab),
+                         shown: [...r.querySelectorAll('.compact-panel')].map((p, i) => p.hidden ? null : i).filter(i => i !== null) }; })()""")
+            t.check(got == {"active": ["3"], "shown": [3]}, "compact with no_plan: the session tab is marked and shown", json.dumps(got))
+        done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    t.check(page.locator(in_card(".plan-block")).count() == 1 and page.locator(in_card("select.plan-vehicle-select")).count() == 0
+            and page.locator(in_card("select.vehicle-select")).count() == 1,
+            "loadpoint with the plan block: one vehicle select, in the header", "")
+    done(page)
+    # A vehicle picked in the header after a target was typed: the same render
+    # fills the plan block with the new vehicle's targets, and one preview goes
+    # out for them, not one render later.
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    previews = lambda: [c for c in page.evaluate("window.__hass.wsCalls") if c["type"] == "evcc_intg/plan_preview"]
+    page.locator(in_card("button.plan-soc-val")).click()
+    page.locator(in_card(".slider-edit-input")).fill("55"); page.locator(in_card("[data-edit-ok]")).click()
+    page.wait_for_timeout(900)
+    n0 = len(previews())
+    got = page.evaluate("""(() => { const c = window.__card, r = c.shadowRoot, s = r.querySelector('select.vehicle-select');
+        const before = { ...c._planState.openwb };
+        s.value = 'db:38'; s.dispatchEvent(new Event('change', { bubbles: true }));
+        const st = c._planState.openwb;
+        return { before: before.dirty, vehicle: st.vehicle, dirty: st.dirty, soc: st.soc, time: st.time,
+                 input: r.querySelector('input.plan-soc-range')?.value ?? null }; })()""")
+    t.check(got["before"] is True and got["vehicle"] == "db:38" and got["dirty"] is False and got["soc"] not in (None, 55)
+            and got["time"] and got["input"] == str(got["soc"]),
+            "a vehicle picked in the header: the same render shows the new vehicle's targets", json.dumps(got))
+    page.wait_for_timeout(900)
+    new = previews()[n0:]
+    t.check(len(new) == 1 and str(new[0].get("value")) == str(got["soc"]),
+            "… and one preview goes out for them", json.dumps(new)[:300])
+    # The same by keyboard on the slider, and back to a vehicle whose target
+    # equals what the slider showed before the key: the slider follows the
+    # target the card sets, it does not keep the value typed.
+    page.locator(in_card("input.plan-soc-range")).focus(); page.keyboard.press("ArrowLeft"); page.wait_for_timeout(100)
+    typed = page.evaluate("window.__card._planState.openwb.soc")
+    got2 = page.evaluate("""(() => { const c = window.__card, r = c.shadowRoot, s = r.querySelector('select.vehicle-select');
+        s.value = 'db:18'; s.dispatchEvent(new Event('change', { bubbles: true }));
+        return { soc: c._planState.openwb.soc, input: r.querySelector('input.plan-soc-range')?.value ?? null,
+                 label: r.querySelector('button.plan-soc-val')?.textContent.trim() ?? null }; })()""")
+    t.check(typed == got["soc"] - 5 and got2["soc"] == got["soc"] and got2["input"] == str(got2["soc"])
+            and got2["label"] == f"{got2['soc']} %",
+            "a key on the plan slider, then another vehicle with the target shown before: the slider shows that target",
+            json.dumps({"typed": typed, **got2}))
+    done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"})
+    t.check(page.locator(in_card("select.plan-vehicle-select")).count() == 1, "the plan mode keeps its vehicle select", "")
+    done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "wp"})
+    t.check(page.locator(in_card("select.vehicle-select")).count() == 0, "a heating loadpoint has no vehicle to pick", "")
+    done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"},
+              attrs={"select.evcc_openwb_vehicle_name": {"options": ["null", "db:18"]}}, set={"select.evcc_openwb_vehicle_name": "db:18"})
+    t.check(page.locator(in_card("select.vehicle-select")).count() == 1, "one vehicle in evcc is enough for the select, as in evcc", "")
+    done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"},
+              attrs={"select.evcc_openwb_vehicle_name": {"options": ["null"]}})
+    t.check(page.locator(in_card("select.vehicle-select")).count() == 0, "no vehicle in evcc: nothing to pick", "")
     done(page)
 
     # Deleting needs no kWh target, only the 1-based evcc loadpoint index, which the
@@ -3950,7 +4039,7 @@ def escaping(browser, port, t):
     CASES = [
         ("card title",       {"mode": "loadpoint", "loadpoints": ["openwb"], "title": TEXT}, {}, ".lp-name"),
         ("vehicle title",    {"mode": "loadpoint", "loadpoints": ["openwb"]},
-         {"attrs": {"select.evcc_openwb_vehicle_name": {"vehicle": {"name": TEXT}}}}, ".vehicle-name"),
+         {"attrs": {"select.evcc_openwb_vehicle_name": {"vehicle": {"name": TEXT}}}}, ".vehicle-pick"),
         ("charge power unit", {"mode": "loadpoint", "loadpoints": ["openwb"]},
          {"attrs": {"sensor.evcc_openwb_charge_power": {"unit_of_measurement": TEXT}}}, ".power-value"),
         # A unit per kWh is read as a currency and shown with the value (fmtPrice).

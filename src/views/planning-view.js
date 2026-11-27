@@ -36,10 +36,7 @@ export const planningView = {
 
     const vehicleEntityId    = ents.vehicle_name || null;
     const vehicleAttrs       = vehicleEntityId ? (this._hass.states[vehicleEntityId]?.attributes ?? {}) : {};
-    // "null" is ha-evcc's "no vehicle assigned": the guest vehicle while a car is
-    // plugged in, no vehicle otherwise (evcc's Vehicles/Title.vue).
     const allOptions         = vehicleAttrs.options ?? [];
-    const connected          = !!ents.connected && isOn(this._hass, ents.connected);
     const vehicleAttr        = vehicleAttrs.vehicle ?? null;
 
     if (!this._planState[lpName]) {
@@ -50,6 +47,16 @@ export const planningView = {
     const kind      = this._planKind(ents);
     const maxEnergy = this._planMaxEnergy(ents);
     const planState = this._planState[lpName];
+    // Another vehicle at the loadpoint (picked in the header, the plan select
+    // or in evcc): its own targets, filled below in this same render, so the
+    // inputs and the preview asked for after it show the new vehicle at once.
+    const currentVehicleId = vehicleEntityId ? this._hass.states[vehicleEntityId]?.state : null;
+    if (allOptions.includes(currentVehicleId)) {
+      if (planState.vehicle && planState.vehicle !== currentVehicleId) {
+        Object.assign(planState, { soc: null, time: null, dirty: false });
+      }
+      planState.vehicle = currentVehicleId;
+    }
     if (planState.kind !== kind) { planState.kind = kind; planState.energy = null; }
     // The inputs follow what HA reports until the user changes one (`dirty`).
     // A save or delete makes them follow again; HA may report the new plan
@@ -103,39 +110,15 @@ export const planningView = {
     const defaultDt      = this._planState[lpName].time;
     const timePast       = this._planTimePast(defaultDt);
 
-    const currentVehicleId = vehicleEntityId ? this._hass.states[vehicleEntityId]?.state : null;
-
-    const dbIdToName = {};
-    allOptions.forEach(id => {
-      if (id === "null") {
-        dbIdToName[id] = this._t(connected ? "vehicleGuest" : "vehicleNone");
-        return;
-      }
-      if (id === currentVehicleId && vehicleAttr?.name && vehicleAttr.name !== "null") {
-        dbIdToName[id] = vehicleAttr.name;
-        return;
-      }
-      const path = `component.evcc_intg.entity.select.vehiclename.state.${String(id).toLowerCase()}`;
-      const translated = this._hass.localize(path);
-      dbIdToName[id] = translated || id;
-    });
-
-    if (allOptions.includes(currentVehicleId)) {
-      if (this._planState[lpName].vehicle && this._planState[lpName].vehicle !== currentVehicleId) {
-        this._planState[lpName].soc   = null;
-        this._planState[lpName].time  = null;
-        this._planState[lpName].dirty = false;
-      }
-      this._planState[lpName].vehicle = currentVehicleId;
-    }
     const defaultVehicle = this._planState[lpName].vehicle;
 
-    const vehicleSelectHtml = vehicleSelect && allOptions.some(id => id !== "null") ? `
+    const choices = vehicleSelect ? this._vehicleChoices(ents) : null;
+    const vehicleSelectHtml = choices ? `
       <div class="plan-row">
         <label>${this._t("vehicle")}</label>
         <select class="plan-vehicle-select" data-lp="${escAttr(lpName)}" data-entity="${vehicleEntityId ?? ""}">
-          ${allOptions.map(id => `
-            <option value="${escAttr(id)}" ${id === defaultVehicle ? "selected" : ""}>${escHtml(dbIdToName[id])}</option>
+          ${choices.options.map(o => `
+            <option value="${escAttr(o.id)}" ${o.id === defaultVehicle ? "selected" : ""}>${escHtml(o.name)}</option>
           `).join("")}
         </select>
       </div>` : "";
@@ -245,6 +228,26 @@ export const planningView = {
         </div>
       </div>
     `;
+  },
+
+  // The vehicles of a loadpoint's vehicle select, named as evcc names them, for
+  // the plan block and the loadpoint header: { entityId, current, options:
+  // [{ id, name }] }. Null without the select, without a vehicle in evcc, or
+  // while the select reports none of its options. "null" is ha-evcc's "no
+  // vehicle assigned": the guest vehicle while a car is plugged in, no vehicle
+  // otherwise (evcc's Vehicles/Title.vue).
+  _vehicleChoices(ents) {
+    const entityId = ents.vehicle_name;
+    const st       = entityId ? this._hass.states[entityId] : null;
+    const ids      = st?.attributes?.options ?? [];
+    const current  = st?.state;
+    if (!ids.some(id => id !== "null") || !ids.includes(current)) return null;
+    const vehicle   = st.attributes.vehicle ?? null;
+    const connected = !!ents.connected && isOn(this._hass, ents.connected);
+    const name = id => id === "null" ? this._t(connected ? "vehicleGuest" : "vehicleNone")
+      : id === current && vehicle?.name && vehicle.name !== "null" ? vehicle.name
+      : this._hass.localize(`component.evcc_intg.entity.select.vehiclename.state.${String(id).toLowerCase()}`) || id;
+    return { entityId, current, options: ids.map(id => ({ id, name: name(id) })) };
   },
 
   // A target time that is not ahead of now: evcc refuses such a plan ("timestamp
@@ -671,21 +674,23 @@ export const planningView = {
         const span = input.nextElementSibling;
         if (span) span.textContent = `${val} ${energy ? "kWh" : "%"}`;
       });
-      input.addEventListener("pointerup", () => {
+      // A finished change renders: the markup then carries the value the user
+      // set, and a target the card sets later (another vehicle, a save, a new
+      // plan from HA) reaches the slider even when it equals the one rendered
+      // before (morph.js leaves a control alone while its markup stays). The
+      // preview is asked for first, so the render primes none of its own.
+      const settled = (preview) => {
         this._isDragging = false;
-        this._requestPlanPreview(input.dataset.lp);
-        if (this._pendingRender) { this._pendingRender = false; this._render(); }
-      });
-      input.addEventListener("blur", () => {
-        if (this._isDragging) {
-          this._isDragging = false;
-          if (this._pendingRender) { this._pendingRender = false; this._render(); }
-        }
-      });
+        if (preview) this._requestPlanPreview(input.dataset.lp);
+        this._pendingRender = false;
+        this._lastRenderKey = null; this._render();
+      };
+      input.addEventListener("pointerup", () => settled(true));
+      input.addEventListener("blur", () => { if (this._isDragging) settled(false); });
       // Keyboard changes update the state via "input" but never asked for a preview.
       input.addEventListener("keyup", (e) => {
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(e.key)) {
-          this._requestPlanPreview(input.dataset.lp);
+          settled(true);
         }
       });
     });
@@ -704,6 +709,9 @@ export const planningView = {
           onApply: (val) => {
             if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true });
             this._requestPlanPreview(lpName);
+            // The panel closes right after this and renders what is pending:
+            // the markup carries the value typed (see `settled` above).
+            this._lastRenderKey = null; this._pendingRender = true;
           },
         });
       });

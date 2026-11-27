@@ -205,7 +205,7 @@ Adding an evcc entity to a dashboard offers the card straight away: the picker s
 | `loadpoints` | `list` | *(all)* | `priority` mode: filter charge points by name |
 | `language` | `string` | *(auto)* | Override UI language |
 | `size` | `string` | *(auto)* | Fixed card scale: `small`, `medium` or `large`. When unset, the card auto-scales to its container width |
-| `no_plan` | `boolean` / `list` | *(none)* | Hide the charge plan block: `true` for the charge point(s) of the card, or a list of charge point names |
+| `no_plan` | `boolean` / `list` | *(none)* | Hide the charge plan block: `true` for the charge point(s) of the card, or a list of charge point names. The vehicle stays selectable in the header, and `compact` drops its plan tab |
 | `vehicle` | `string` | *(the only one)* | The vehicle of the `vehicle` and `repeatplan` mode, by the name ha-evcc uses in its entity ids (`ex30` for `sensor.evcc_ex30_configvehicle_soc`). Can be left out when evcc knows just one vehicle. See [`vehicle`](#vehicle) |
 | `vehicle_device` | `string` | *(auto)* | `vehicle` mode: the Home Assistant device of the vehicle's own integration, as a device id; `none` keeps the card without one |
 | `vehicle_image` | `string` | *(none)* | `vehicle` mode: a picture of the car, from the HA media (`media-source://...`), a path (`/local/ex30.png`) or an http(s) address |
@@ -245,12 +245,13 @@ The `priority` mode stays a list of all charge points, narrowed with `loadpoints
 The main charge point view. For each discovered charge point it shows:
 
 - Charge mode buttons (Off / Smart / Fast, plus the **Always charge** row of the Smart mode) - see [Charge modes](#charge-modes) for when which mode is shown
+- The vehicle at the charge point, picked right there as in evcc: its name is a list of the vehicles evcc knows, plus the guest vehicle (or *no vehicle* while nothing is plugged in). A pick assigns the vehicle in evcc, also with `no_plan`. Not on heating charge points
 - Vehicle SoC progress bar with percentage and estimated range
 - Current charging session: energy, cost, duration, phases
 - Sliders: Target SoC, Min SoC - tap the value next to any slider to enter it directly, see [Slider settings](#slider-settings)
 - Charge plan block
 
-A tap on a value in the header opens the more-info dialog of the ha-evcc entity behind it, as the rows of the `site` and `flow` views do: the status badge and the remaining time, the vehicle name, SoC and range, the charging power, current and phases, and the figures of the charging session. The sliders keep their own action.
+A tap on a value in the header opens the more-info dialog of the ha-evcc entity behind it, as the rows of the `site` and `flow` views do: the status badge and the remaining time, the vehicle's SoC and range, the charging power, current and phases, and the figures of the charging session. The sliders keep their own action.
 
 #### Charge modes
 
@@ -490,9 +491,9 @@ Same content as `loadpoint`, but organized into four tabs - ideal for dashboards
 
 | Tab | Contents |
 |---|---|
-| **Control** | Charge mode buttons, vehicle SoC bar, current charging power |
+| **Control** | Charge mode buttons, vehicle select and SoC bar, current charging power |
 | **Settings** | Target SoC, Min SoC sliders, phase switch, current limits, battery boost, priority, smart charging limit, feed-in priority limit (each can be hidden via `hide_settings`, values can be typed directly, see [Slider settings](#slider-settings)) |
-| **Plan** | Charge plan: vehicle selector, target time, target SoC, activate/delete |
+| **Plan** | Charge plan: target time, target SoC, activate/delete. Not shown with `no_plan` |
 | **Session** | Energy, cost, duration and phases of the current session |
 
 The selected tab is remembered per charge point across re-renders.
