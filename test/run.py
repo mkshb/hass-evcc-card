@@ -2867,6 +2867,26 @@ def discovery(browser, port, t):
         t.check(clean and not errors, f"prefix evcc_ next to evcc_demo_: {label} controls its own openwb", f"{sorted(set(modes))[:4]}; {'; '.join(errors)[:120]}")
         done(page)
 
+    # Repeating plans, the vehicles the repeatplan editor offers and the entity
+    # count of the debug view: the same with the demo installation next to it.
+    probe = """() => { const c = window.__card, e = document.createElement('evcc-card-editor');
+        e.hass = window.__hass; e.setConfig({ mode: 'repeatplan' });
+        return { plans: c._discoverRepeatingPlans().map(g => g.slug).sort(), editor: e._availableVehicleSlugs,
+                 count: c._evccEntityCount('evcc_') }; }"""
+    seen = {}
+    for second in (None, {"prefix": "evcc_demo_"}):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": "repeatplan"}, second=second)
+        seen[bool(second)] = page.evaluate(probe)
+        done(page)
+    alone, beside = seen[False], seen[True]
+    t.check(alone["plans"] and beside["plans"] == alone["plans"],
+            "prefix evcc_ next to evcc_demo_: the repeatplan card finds only its own vehicles", json.dumps(beside["plans"]))
+    t.check(alone["editor"] and beside["editor"] == alone["editor"],
+            "prefix evcc_ next to evcc_demo_: the repeatplan editor offers only its own vehicles", json.dumps(beside["editor"]))
+    t.check(alone["count"] > 0 and beside["count"] == alone["count"],
+            "prefix evcc_ next to evcc_demo_: the debug view counts only its own entities", f"{alone['count']} alone, {beside['count']} beside")
+
     # An entity of someone else whose id only looks like ha-evcc's: a template
     # sensor "sensor.evcc_optimizer_1_battery_suggested_charge_power" ends in
     # _charge_power and would turn up as a third loadpoint. Without a unique id

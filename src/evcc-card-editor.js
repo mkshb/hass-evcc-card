@@ -527,15 +527,9 @@ export class EvccCardEditor extends HTMLElement {
 
   get _availableVehicleSlugs() {
     if (!this._hass) return [];
-    const prefix = this._getPrefix();
-    const escPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re = new RegExp(`^switch\\.${escPrefix}(.+)_repeating_plan_\\d+$`);
-    const slugs = new Set();
-    for (const entityId of Object.keys(this._hass.states)) {
-      const m = entityId.match(re);
-      if (m) slugs.add(m[1]);
-    }
-    return [...slugs].sort();
+    // discoverVehicles() leaves out a second installation under a longer prefix.
+    return Object.entries(discoverVehicles(this._hass, this._getPrefix()))
+      .filter(([, v]) => v.repeating_plans.length).map(([slug]) => slug).sort();
   }
 
   // The fields of HA's form for the current config and mode. Each field carries

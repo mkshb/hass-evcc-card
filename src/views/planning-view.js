@@ -1,4 +1,4 @@
-import { discoverEntities } from "../core/entity-discovery.js";
+import { discoverEntities, discoverVehicles } from "../core/entity-discovery.js";
 import { repeatPlanFilter, HA_EVCC_MIN_VERSION } from "../core/constants.js";
 import { stateVal, isOn, unitStr } from "../utils/state.js";
 import { evccDate, fmtDuration, fmtNum, fmtPrice, priceScale, wallTimeIn } from "../utils/format.js";
@@ -517,26 +517,18 @@ export const planningView = {
 
   // Repeating plans (ha-evcc 2026.6.1+) are vehicle-scoped switches
   // (switch.<prefix><vehicle>_repeating_plan_N) and therefore never land in the
-  // loadpoint buckets of discoverEntities(). We scan hass.states directly and
-  // group the plans by vehicle.
+  // loadpoint buckets of discoverEntities(). discoverVehicles() groups them by
+  // vehicle and leaves out a second installation under a longer prefix
+  // ("evcc_demo_" next to "evcc_").
   _discoverRepeatingPlans() {
-    const prefix    = this._getPrefix();
-    const escPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re        = new RegExp(`^switch\\.${escPrefix}(.+)_repeating_plan_(\\d+)$`);
-    const states    = this._hass.states;
-    const groups     = {};
-
-    for (const entityId of Object.keys(states)) {
-      const m = entityId.match(re);
-      if (!m) continue;
-      const slug = m[1];
-      const plan = this._readRepeatingPlan(entityId, parseInt(m[2], 10));
-      if (!plan) continue;
-
-      if (!groups[slug]) {
-        groups[slug] = { slug, vehicleName: this._vehicleNameForSlug(slug), plans: [] };
+    const groups = {};
+    for (const [slug, vehicle] of Object.entries(discoverVehicles(this._hass, this._getPrefix()))) {
+      for (const entityId of vehicle.repeating_plans) {
+        const plan = this._readRepeatingPlan(entityId, parseInt(entityId.match(/_repeating_plan_(\d+)$/)[1], 10));
+        if (!plan) continue;
+        groups[slug] ??= { slug, vehicleName: this._vehicleNameForSlug(slug), plans: [] };
+        groups[slug].plans.push(plan);
       }
-      groups[slug].plans.push(plan);
     }
 
     let result = Object.values(groups)

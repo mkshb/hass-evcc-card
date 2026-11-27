@@ -1,9 +1,19 @@
 import { EVCC_CARD_VERSION, FEATURES, HA_EVCC_MIN_VERSION, MODE_REQUIRED } from "../core/constants.js";
-import { discoverEntities, disabledCardEntities } from "../core/entity-discovery.js";
+import { discoverEntities, disabledCardEntities, installedPrefixes } from "../core/entity-discovery.js";
 import { escHtml } from "../utils/html.js";
 
 // Debug mode: expected entities, config dump, debug report. Methods are mixed into EvccCard.prototype.
 export const debugView = {
+  // The entities under the card's prefix, without those of a second
+  // installation under a longer one ("evcc_demo_" next to "evcc_").
+  _evccEntityCount(prefix) {
+    const foreign = installedPrefixes(this._hass).filter(p => p.length > prefix.length && p.startsWith(prefix));
+    return Object.keys(this._hass?.states || {}).filter(id => {
+      const slug = id.split(".")[1];
+      return slug?.startsWith(prefix) && !foreign.some(p => slug.startsWith(p));
+    }).length;
+  },
+
   _expectedLpSuffixes() {
     if (!this._cachedLpSuffixes) {
       this._cachedLpSuffixes = Array.from(new Set(FEATURES.filter(f => f.lp).map(f => f.suffix)));
@@ -134,8 +144,7 @@ export const debugView = {
       || (this._hass?.language ?? "en")).split("-")[0].toLowerCase();
     const cfgLang   = this._config.language || null;
     const ua        = (typeof navigator !== "undefined" ? navigator.userAgent : "—");
-    const evccCount = Object.keys(this._hass?.states || {})
-      .filter(id => id.split(".")[1]?.startsWith(prefix)).length;
+    const evccCount = this._evccEntityCount(prefix);
 
     const allLp   = this._expectedLpSuffixes();
     const allSite = this._expectedSiteSuffixes();
@@ -322,8 +331,7 @@ ${this._renderDisabledSection()}
       || (this._hass?.language ?? "en")).split("-")[0].toLowerCase();
     const cfgLang   = this._config.language || null;
     const ua        = (typeof navigator !== "undefined" ? navigator.userAgent : "—").slice(0, 300);
-    const evccCount = Object.keys(this._hass?.states || {})
-      .filter(id => id.split(".")[1]?.startsWith(prefix)).length;
+    const evccCount = this._evccEntityCount(prefix);
 
     const { loadpoints, site, meters } = discoverEntities(this._hass, prefix);
 
