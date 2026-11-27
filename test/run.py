@@ -1824,6 +1824,43 @@ def interactions(browser, port, t):
             "without an answer from HA the pressed mode falls back once the mark expires", f"{before} -> {marked} -> {active()}")
     done(page)
 
+    # The same for a select, whose shown value the morph leaves alone while its
+    # markup says what it said before: once the mark is dropped (expired, the
+    # call refused), the select shows the state HA reports again, also on a card
+    # that was detached meanwhile. A late failure of an older call keeps the
+    # mark of a newer one.
+    sel_css = 'select.batt-inline-select[data-entity="select.evcc_priority_soc"]'
+    shown = lambda: page.evaluate(f"window.__card.shadowRoot.querySelector('{sel_css}').value")
+    pick  = lambda v: page.locator(in_card(sel_css)).first.select_option(v)
+    def batt_page(call_js):
+        p = new_page(browser, 480, 1600)
+        open_card(p, port, mode="battery")
+        p.evaluate("(js) => { const c = window.__card; c._expectMs = 400; c._hass.callService = new Function('return (' + js + ')')(); }", call_js)
+        return p
+    page = batt_page("() => Promise.resolve()")
+    before = shown(); pick("30"); page.wait_for_timeout(100)
+    marked = shown(); page.wait_for_timeout(700)
+    t.check(before != "30" and marked == "30" and shown() == before,
+            "a select without an answer from HA falls back once the mark expires", f"{before} -> {marked} -> {shown()}")
+    done(page)
+    page = batt_page("() => Promise.reject(new Error('refused'))")
+    before = shown(); pick("30"); page.wait_for_timeout(150)
+    t.check(shown() == before, "a refused call: the select falls back at once", f"{before} -> {shown()}")
+    done(page)
+    page = batt_page("() => Promise.resolve()")
+    before = shown(); pick("30"); page.wait_for_timeout(100)
+    page.evaluate("() => { const c = window.__card; window.__host = c.parentNode; window.__host.removeChild(c); }")
+    page.wait_for_timeout(700)
+    page.evaluate("() => window.__host.appendChild(window.__card)"); page.wait_for_timeout(300)
+    t.check(shown() == before, "the mark expired while the card was detached: mounted again, it shows HA's state", f"{before} -> {shown()}")
+    done(page)
+    page = batt_page("() => { window.__n = (window.__n || 0) + 1; return window.__n === 1 ? new Promise((_, no) => setTimeout(() => no(new Error('late')), 200)) : Promise.resolve(); }")
+    page.evaluate("() => { window.__card._expectMs = 3000; }")
+    pick("30"); page.wait_for_timeout(50); pick("40"); page.wait_for_timeout(400)
+    t.check(shown() == "40" and page.evaluate("window.__card._expected['select.evcc_priority_soc']?.value") == "40",
+            "a late failure of an older call keeps the mark of the newer one", shown())
+    done(page)
+
     # --- a focused input holds every render back ------------------------------------
     t.group("interaction - inputs hold the render")
     page = new_page(browser, 480, 1600)
