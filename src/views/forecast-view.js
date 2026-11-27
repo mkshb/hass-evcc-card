@@ -390,21 +390,24 @@ export const forecastView = {
     const h = TAG_H;
     const half = (cx(a + 1) - cx(a)) / 2 || 0;
     const clampX = (x, w) => Math.max(g.ML, Math.min(g.W - MR - w, x));
-    // The top of the highest bar under x .. x+w.
-    const clearY = (x, w) => {
+    // The top of the highest bar under x .. x+w. A tag moved aside past the
+    // last known slot has no bar under it: it keeps the height above its own
+    // bar (slot `own`), where it stood before.
+    const clearY = (x, w, own) => {
       let top = Infinity;
       for (let k = a; k <= b; k++) {
         const v = l.vals[k];
         if (v == null || cx(k) + half < x || cx(k) - half > x + w) continue;
         top = Math.min(top, yp(Math.max(0, v)));
       }
+      if (top === Infinity) top = yp(Math.max(0, l.vals[own]));
       return Math.max(1, top - h - 2);
     };
     const box = k => {
       const text = l.tag(l.vals[k]);
       const w = text.length * TAG_FONT * CHAR + 10;
       const x = clampX(cx(k) - w / 2, w);
-      return { text, w, x, y: clearY(x, w) };
+      return { text, w, x, y: clearY(x, w, k) };
     };
     const hi = box(kMax), lo = box(kMin);
     const meet = (p, q) => p.x < q.x + q.w + 4 && q.x < p.x + p.w + 4 && p.y < q.y + h + 2 && q.y < p.y + h + 2;
@@ -412,7 +415,7 @@ export const forecastView = {
       const right = clampX(hi.x + hi.w + 4, lo.w), left = clampX(hi.x - lo.w - 4, lo.w);
       const fits = x => !meet({ ...lo, x }, hi);
       const x = cx(kMin) >= cx(kMax) ? (fits(right) ? right : left) : (fits(left) ? left : right);
-      Object.assign(lo, { x, y: clearY(x, lo.w) });
+      Object.assign(lo, { x, y: clearY(x, lo.w, kMin) });
     }
     const tag = (t, cls) => `<g class="fc-tag ${cls}"><rect x="${f1(t.x)}" y="${f1(t.y)}" width="${f1(t.w)}" height="${h}" rx="4"/>` +
       `<text x="${f1(t.x + t.w / 2)}" y="${f1(t.y + h - 4.5)}" text-anchor="middle" font-size="${TAG_FONT}" font-weight="600">${escHtml(t.text)}</text></g>`;
