@@ -2444,6 +2444,27 @@ def contracts(browser, port, t):
     page.locator(in_card('button.smart-cost-clear-btn[data-entity="button.evcc_openwb_smart_feed_in_priority_limit"]')).click()
     t.check(last() == exp("button", "press", {"entity_id": "button.evcc_openwb_smart_feed_in_priority_limit"}),
             "clear feed-in limit → button.press", json.dumps(last()))
+    # An unset limit reads "unknown": "none" next to the slider, and a clear
+    # shows it at once, before HA reports the state.
+    val_of = lambda pg, ent: pg.evaluate(f"() => window.__card.shadowRoot.querySelector('input[data-entity=\"{ent}\"]')?.nextElementSibling?.textContent.trim()")
+    t.check(val_of(page, "number.evcc_openwb_smart_cost_limit") == "keine" and val_of(page, "number.evcc_openwb_smart_feed_in_priority_limit") == "keine",
+            "cleared, both limits read keine at once", f"{val_of(page, 'number.evcc_openwb_smart_cost_limit')!r} {val_of(page, 'number.evcc_openwb_smart_feed_in_priority_limit')!r}")
+    page2 = new_page(browser, 480, 1800)
+    open_card(page2, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"},
+              set={"number.evcc_openwb_smart_cost_limit": "unknown", "number.evcc_openwb_smart_feed_in_priority_limit": "unknown"})
+    t.check(val_of(page2, "number.evcc_openwb_smart_cost_limit") == "keine" and val_of(page2, "number.evcc_openwb_smart_feed_in_priority_limit") == "keine",
+            "an unset limit reads keine, not 0,0 ct", f"{val_of(page2, 'number.evcc_openwb_smart_cost_limit')!r}")
+    # Unavailable (evcc not reached) says nothing about the limit: a dash, not keine.
+    page2.evaluate("""() => { const st = { ...window.__hass.states };
+        for (const id of ['number.evcc_openwb_smart_cost_limit', 'number.evcc_openwb_smart_feed_in_priority_limit']) st[id] = { ...st[id], state: 'unavailable' };
+        window.__hass.states = st; window.__card.hass = { ...window.__hass, states: st }; }""")
+    page2.wait_for_timeout(500)
+    t.check(val_of(page2, "number.evcc_openwb_smart_cost_limit") == "–" and val_of(page2, "number.evcc_openwb_smart_feed_in_priority_limit") == "–",
+            "an unavailable limit reads a dash, not keine", f"{val_of(page2, 'number.evcc_openwb_smart_cost_limit')!r} {val_of(page2, 'number.evcc_openwb_smart_feed_in_priority_limit')!r}")
+    done(page2)
+    # page2 was a tab of the same context: page is back in front, or Chromium
+    # throttles its animation frames and a click never finds the element stable.
+    page.bring_to_front()
     page.locator(in_card('button.toggle[data-entity="switch.evcc_openwb_plan_strategy_continuous"]')).click(); page.wait_for_timeout(400)
     t.check(last() == exp("switch", "turn_on", {"entity_id": "switch.evcc_openwb_plan_strategy_continuous"}),
             "continuous charging (off) → switch.turn_on", json.dumps(last()))
