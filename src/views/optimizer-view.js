@@ -1,5 +1,5 @@
 import { escHtml, escAttr } from "../utils/html.js";
-import { stateVal, attr, isOn, isLive } from "../utils/state.js";
+import { stateVal, attr, isLive } from "../utils/state.js";
 import { evccDate, fmtPrice } from "../utils/format.js";
 import { HA_EVCC_OPTIMIZER_VERSION } from "../core/constants.js";
 import { AXIS_FONT } from "../components/chart-px.js";
@@ -92,7 +92,9 @@ export const optimizerView = {
     // evcc's own switch says the optimizer is off: no plan to wait for, the
     // switch to turn it on instead (evcc's optimize page: "The optimizer is
     // disabled"). A plan from before stays in ha-evcc, evcc hides it too.
-    if (isLive(this._hass, site.optimizer) && !isOn(this._hass, site.optimizer)) {
+    // Only "off" says so: unavailable or unknown (evcc not reached) is no
+    // answer, the plan held and the loading and error notes cover that.
+    if (isLive(this._hass, site.optimizer) && stateVal(this._hass, site.optimizer) === "off") {
       return note(this._t("optDisabled"), this._battSwitchRow(this._t("optSwitch"),
         `data-entity="${site.optimizer}" data-domain="switch"`, false, site.optimizer));
     }

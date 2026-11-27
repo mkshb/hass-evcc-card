@@ -4710,6 +4710,13 @@ def optimizer_mode(browser, port, t):
     call = [c for c in svc(page2) if c["domain"] == "switch"]
     t.check(call and call[-1]["service"] == "turn_on" and call[-1]["data"] == {"entity_id": "switch.evcc_optimizer"}, "its switch turns it on", json.dumps(call)[-200:])
     done(page2)
+    # evcc not reached: HA reports the switch unavailable, which says nothing
+    # about the optimizer, so the plan stays and no switch is offered.
+    page2, errors = opt_page(automatic="full", set={"switch.evcc_optimizer": "unavailable"})
+    t.check(not errors and "Der Optimizer in evcc ist ausgeschaltet." not in text(page2, ".opt-note") and page2.locator(in_card(".opt-chart")).count() == 1
+            and page2.locator(in_card("button.batt-discharge-toggle[data-entity='switch.evcc_optimizer']")).count() == 0,
+            "the optimizer switch unavailable: the plan stays, no note that it is off", str(text(page2, ".opt-note")))
+    done(page2)
     t.check(page.locator(in_card(".opt-auto")).count() == 0, "without ha-evcc's select no automatic control")
 
     t.group("optimizer - legend")
