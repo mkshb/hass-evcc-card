@@ -39,6 +39,36 @@ test("evcc's settings of a vehicle (ha-evcc 2026.11.2+) land under its slug", ()
 
 test("the loadpoint's effective and vehicle limit are no vehicle limit", () => {
   const got = discoverVehicles(hassOf([
+    "sensor.evcc_openwb_charge_power",
+    "sensor.evcc_openwb_effective_limit_soc",
+    "sensor.evcc_openwb_vehicle_limit_soc",
+    "sensor.evcc_ex30_limit_soc",
+  ]));
+  assert.deepEqual(got, { ex30: { limit_soc: "sensor.evcc_ex30_limit_soc", repeating_plans: [] } });
+});
+
+// ha-evcc slugs the evcc title: "Electric Vehicle" ends like a loadpoint's
+// vehicle_limit_soc, but "electric" is no loadpoint.
+test("a vehicle whose name ends in _vehicle keeps its limit", () => {
+  const got = discoverVehicles(hassOf([
+    "sensor.evcc_openwb_charge_power",
+    "sensor.evcc_openwb_vehicle_limit_soc",
+    "sensor.evcc_electric_vehicle_limit_soc",
+    "sensor.evcc_electric_vehicle_min_soc",
+  ]));
+  assert.deepEqual(got, { electric_vehicle: {
+    limit_soc: "sensor.evcc_electric_vehicle_limit_soc",
+    min_soc:   "sensor.evcc_electric_vehicle_min_soc",
+    repeating_plans: [],
+  } });
+});
+
+// A loadpoint whose charge_power the user disabled in HA (missing from
+// hass.states) is still known by its other entities: its effective limit
+// does not turn into a vehicle "openwb_effective".
+test("a loadpoint without charge_power casts no vehicle", () => {
+  const got = discoverVehicles(hassOf([
+    "select.evcc_openwb_mode",
     "sensor.evcc_openwb_effective_limit_soc",
     "sensor.evcc_openwb_vehicle_limit_soc",
     "sensor.evcc_ex30_limit_soc",

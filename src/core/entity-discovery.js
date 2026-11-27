@@ -259,6 +259,13 @@ const REPEATING_PLAN_RE = /^(.+)_repeating_plan_(\d+)$/;
 // A vehicle's `limit_soc` sensor ends like the loadpoint's effective_limit_soc
 // and vehicle_limit_soc: sensor.evcc_openwb_effective_limit_soc is no vehicle
 // "openwb_effective". Per vehicle feature, the loadpoint suffixes that end in it.
+// Only where the name in front of such a suffix is a loadpoint (it has one of
+// LOADPOINT_MARKS, entities no vehicle has): a vehicle titled "Electric Vehicle"
+// keeps sensor.evcc_electric_vehicle_limit_soc.
+// Entities every loadpoint has and no vehicle: several, since a user may have
+// disabled one of them in HA (it is then missing from hass.states).
+const LOADPOINT_MARKS = ["sensor.%_charge_power", "sensor.%_charge_current", "select.%_mode",
+  "binary_sensor.%_charging", "binary_sensor.%_connected"];
 const VEHICLE_SHADOWS = new Map(VEHICLE_FEATURES.map(v => [v, FEATURES
   .filter(f => f.lp && f.domain === v.domain && f.suffix.endsWith("_" + v.suffix))
   .map(f => "_" + f.suffix)]));
@@ -267,6 +274,7 @@ export function discoverVehicles(hass, prefix = "evcc_") {
   const foreign  = installedPrefixes(hass).filter(p => p.length > prefix.length && p.startsWith(prefix));
   const entry    = slug => (vehicles[slug] ??= { repeating_plans: [] });
   const own      = ownEntityCheck(hass);
+  const isLoadpoint = name => LOADPOINT_MARKS.some(m => hass.states[m.replace("%", prefix + name)]);
 
   for (const entityId of Object.keys(hass.states)) {
     const dotIdx = entityId.indexOf(".");
@@ -289,7 +297,7 @@ export function discoverVehicles(hass, prefix = "evcc_") {
     const name    = session ? rest.slice(VEHICLE_SESSION_INFIX.length) : rest;
     for (const feat of feats) {
       if (feat.domain !== domain || !name.endsWith("_" + feat.suffix)) continue;
-      if (!session && VEHICLE_SHADOWS.get(feat).some(sh => name.endsWith(sh))) break;
+      if (!session && VEHICLE_SHADOWS.get(feat).some(sh => name.endsWith(sh) && isLoadpoint(name.slice(0, -sh.length)))) break;
       entry(name.slice(0, name.length - feat.suffix.length - 1))[feat.key] = entityId;
       break;
     }
