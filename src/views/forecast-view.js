@@ -36,7 +36,7 @@ const f1 = v => v.toFixed(1);
 // The known values of a series from now on (the slots up to its first gap),
 // ranked in thirds as a reader would sort them: "low", "mid" and "high". A
 // series that does not change ranks nothing.
-function ranked(vals) {
+export function ranked(vals) {
   let n = 0;
   while (n < vals.length && vals[n] != null) n++;
   const known = vals.slice(0, n);
@@ -47,11 +47,13 @@ function ranked(vals) {
   // When one price fills more than a third, both bounds can fall on it: a
   // fixed tariff with 28.1 ct all day and cheaper nights would else be green
   // all over, the dearest price included (#213). Then that price is the
-  // middle, and only what lies below or above it is cheap or dear.
+  // middle, and only what lies below or above it is cheap or dear. Unless it
+  // is the lowest price: that stays the cheap one, all above it dear, so the
+  // cheapest hours are still green when they fill most of the day.
   const level = k => {
     const v = vals[k];
     if (v == null || fixed) return null;
-    return v <= t1 && v < t2 ? "low" : v >= t2 && v > t1 ? "high" : "mid";
+    return v <= t1 && (v < t2 || v === min) ? "low" : v >= t2 && v > t1 ? "high" : "mid";
   };
   return { n, min, max, fixed, level, kMin: known.indexOf(min), kMax: known.indexOf(max) };
 }
