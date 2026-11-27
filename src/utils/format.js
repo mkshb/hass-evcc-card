@@ -118,6 +118,25 @@ export function fmtClock(iso, lang = "en") {
   }
 }
 
+// A point in time as "YYYY-MM-DD HH:MM:SS" on the clock of `timeZone`, the
+// form ha-evcc's plan services take and read in HA's time zone. Without a
+// usable zone, the clock of the browser.
+export function wallTimeIn(date, timeZone) {
+  const pad = n => String(n).padStart(2, "0");
+  let p = null;
+  if (timeZone) {
+    try {
+      p = Object.fromEntries(new Intl.DateTimeFormat("en-US", {
+        timeZone, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit",
+        hour: "2-digit", minute: "2-digit", second: "2-digit",
+      }).formatToParts(date).map(x => [x.type, x.value]));
+    } catch (e) { p = null; }
+  }
+  if (!p) p = { year: date.getFullYear(), month: pad(date.getMonth() + 1), day: pad(date.getDate()),
+                hour: pad(date.getHours()), minute: pad(date.getMinutes()), second: pad(date.getSeconds()) };
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second}`;
+}
+
 // A duration in seconds, whatever unit HA shows it in: a sensor with a native
 // unit of seconds can still report days (suggested unit) or what the user chose.
 // No unit counts as seconds.

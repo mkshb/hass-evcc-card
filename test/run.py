@@ -2350,6 +2350,19 @@ def contracts(browser, port, t):
             "set plan → evcc_intg.set_vehicle_plan {vehicle, soc, startdate}", json.dumps(last()))
     done(page)
 
+    # The browser in New York, HA in Berlin (the mock's time_zone): ha-evcc reads
+    # startdate on HA's clock, so 07:00 picked in New York goes out as 13:00.
+    ctx = browser.new_context(viewport={"width": 480, "height": 1600}, timezone_id="America/New_York", locale=LOCALE)
+    page = ctx.new_page()
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"})
+    page.locator(in_card("select.plan-vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
+    page.locator(in_card("input.plan-time-input")).fill("2030-01-04T07:00"); page.wait_for_timeout(300)
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
+    sent = last()
+    t.check(sent.get("service") == "set_vehicle_plan" and sent["data"].get("startdate") == "2030-01-04 13:00:00",
+            "browser and HA in different time zones: startdate on HA's clock (07:00 New York → 13:00 Berlin)", json.dumps(sent))
+    ctx.close()
+
     # plan delete needs an active plan → state override
     page = new_page(browser, 480, 1400)
     open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]}, set={"binary_sensor.evcc_openwb_plan_active": "on"})

@@ -1,7 +1,7 @@
 import { discoverEntities } from "../core/entity-discovery.js";
 import { repeatPlanFilter, HA_EVCC_MIN_VERSION } from "../core/constants.js";
 import { stateVal, isOn, unitStr } from "../utils/state.js";
-import { evccDate, fmtDuration, fmtNum, fmtPrice, priceScale } from "../utils/format.js";
+import { evccDate, fmtDuration, fmtNum, fmtPrice, priceScale, wallTimeIn } from "../utils/format.js";
 import { escHtml, escAttr } from "../utils/html.js";
 
 // Charge plan block with preview chart, plan mode and repeating plans. Methods are mixed into EvccCard.prototype.
@@ -746,10 +746,9 @@ export const planningView = {
         };
 
         const vehicleDbId = (state.vehicle && state.vehicle !== "null") ? state.vehicle : null;
-        const dt  = new Date(dtValue);
-        const pad = n => String(n).padStart(2, "0");
-        const startdate = `${dt.getFullYear()}-${pad(dt.getMonth()+1)}-${pad(dt.getDate())} ` +
-                          `${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
+        // The input runs on the browser's clock, ha-evcc reads the date on
+        // HA's (set_plan): the same moment, written on HA's clock.
+        const startdate = wallTimeIn(new Date(dtValue), this._hass?.config?.time_zone);
 
         // A SoC target goes to the vehicle, a kWh target to the loadpoint by its
         // evcc index. ha-evcc takes a call it cannot use without an error and

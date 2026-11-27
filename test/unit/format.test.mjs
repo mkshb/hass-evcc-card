@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import {
   stepDecimals, fmtNum, evccDate, fmtDuration, fmtClock, fmtRemainingDuration, durationSeconds,
   fmtCountdownFromISO, fmtCountdownFromTimestamp, socFillGradient, socTrackBg,
-  fmtPrice, priceCurrency, priceScale,
+  fmtPrice, priceCurrency, priceScale, wallTimeIn,
 } from "../../src/utils/format.js";
 
 const hassWith = (state, unit) => ({
@@ -281,4 +281,21 @@ test("without a currency nothing is scaled and no unit is claimed", () => {
   assert.deepEqual(priceScale(null, "en"), { factor: 1, unit: "", decimals: 2 });
   assert.equal(fmtPrice(0.2, "", "en"), "0.2", "the value as it is, without a trailing space");
   assert.equal(fmtPrice(0.2, "", "en", { unit: "short" }), "0.2");
+});
+
+// ha-evcc reads a plan's date on HA's clock; the card writes the moment picked
+// in the browser on that clock.
+test("wallTimeIn writes a moment on the clock of HA's time zone", () => {
+  // 07:00 in New York (EST) is 13:00 in Berlin (CET).
+  assert.equal(wallTimeIn(new Date("2026-11-28T12:00:00Z"), "Europe/Berlin"), "2026-11-28 13:00:00");
+  assert.equal(wallTimeIn(new Date("2026-11-28T12:00:00Z"), "America/New_York"), "2026-11-28 07:00:00");
+  // New York is on summer time three weeks before Berlin: 5 h apart, not 6.
+  assert.equal(wallTimeIn(new Date("2026-03-20T11:00:00Z"), "Europe/Berlin"), "2026-03-20 12:00:00");
+  // Past midnight the date moves on, and the hour reads 00, not 24.
+  assert.equal(wallTimeIn(new Date("2026-11-27T23:30:00Z"), "Europe/Berlin"), "2026-11-28 00:30:00");
+});
+
+test("wallTimeIn falls back to the browser's clock without a usable zone", () => {
+  const d = new Date(2026, 10, 28, 7, 5, 9);
+  for (const tz of [undefined, "", "Not/AZone"]) assert.equal(wallTimeIn(d, tz), "2026-11-28 07:05:09");
 });
