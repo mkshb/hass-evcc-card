@@ -5270,6 +5270,30 @@ def battery_mode(browser, port, t):
     t.check(len(second) == 1, "touch: the second tap on the same column writes it", str(second))
     done(page)
 
+    # The legend notes the tapped column; after a switch to the other chart the
+    # same column number must not count as the second tap, and a chart that
+    # stops being the selector keeps no tab stop and no button roles.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery", battery_ext=True, set={"number.evcc_battery_grid_charge_limit": "0.21",
+              "switch.evcc_battery_grid_discharge": "on", "number.evcc_battery_grid_discharge_limit": "0.1"})
+    page.locator(in_card('button.batt-tab[data-batt-tab="charge"]')).click(); settle(page)
+    page.evaluate("() => { window.__hass.serviceCalls.length = 0; }")
+    page.locator(in_card(".batt-slots.pick .batt-slot")).nth(8).locator(".batt-slot-hit").evaluate(tap)
+    page.locator(in_card('button.batt-tab[data-batt-tab="discharge"]')).click(); settle(page)
+    chart = page.locator(in_card('.batt-slots.pick[data-pick-id="number.evcc_battery_grid_discharge_limit"]'))
+    t.check(chart.count() == 1 and chart.locator(".batt-slots-pick").inner_text() == "",
+            "another chart: the readout of the one before is gone", chart.locator(".batt-slots-pick").inner_text() if chart.count() else "no chart")
+    chart.locator(".batt-slot").nth(8).locator(".batt-slot-hit").evaluate(tap)
+    t.check(not [c for c in svc(page) if c["domain"] == "number"] and "ct/kWh" in chart.locator(".batt-slots-pick").inner_text(),
+            "touch: the same column in the other chart only shows its price", json.dumps(svc(page)))
+    page.locator(in_card("[data-batt-discharge]")).click(); settle(page)
+    stale = page.evaluate("""() => { const r = window.__card.shadowRoot, box = r.querySelector('.batt-slots');
+        return { tab: box?.getAttribute('tabindex') ?? null, roles: r.querySelectorAll('.batt-slots [role="button"]').length,
+                 pick: !!box?.classList.contains('pick') }; }""")
+    t.check(stale == {"tab": None, "roles": 0, "pick": False},
+            "the chart no longer picks: no tab stop and no button roles left", json.dumps(stale))
+    done(page)
+
     # without a pointer: the chart is one tab stop, the arrow keys walk the
     # columns and show their price, Enter writes the one in focus
     page = new_page(browser, 480, 1600)

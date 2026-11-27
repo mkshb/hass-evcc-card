@@ -943,10 +943,14 @@ export const batteryView = {
           stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" opacity="0.6" pointer-events="none"/>` : "";
 
     const title = this._t(kind === "feedin" ? "battFeedInRate" : isCo2 ? "battCo2Rate" : "battGridRate");
+    // A chart of another rate or limit, or one that stops being the selector,
+    // is a new element for the morph (data-key): the picked column of the
+    // legend (data-morph-keep) and the tab stop and button roles the morph
+    // leaves on an element stay with the chart they belong to.
     return {
       hours: activeMs / HOUR,
       html: `
-      <div class="batt-slots${pick ? " pick" : ""}"${pick ? ` data-pick-id="${pick.id}" data-pick-dir="${pick.dir}" tabindex="0" aria-label="${escAttr(title)}"` : ""}>
+      <div class="batt-slots${pick ? " pick" : ""}" data-key="batt-slots:${kind}:${pick ? escAttr(pick.id) : "-"}"${pick ? ` data-pick-id="${pick.id}" data-pick-dir="${pick.dir}" tabindex="0" aria-label="${escAttr(title)}"` : ""}>
         <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="batt-slots-svg">${line}${bars}</svg>
         <div class="batt-slots-legend"><span>${escHtml(title)}</span>${pick ? `<span class="batt-slots-pick" data-morph-keep></span>` : ""}<span>${escHtml(range)}</span></div>
       </div>`,
