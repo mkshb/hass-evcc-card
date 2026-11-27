@@ -5404,6 +5404,28 @@ def battery_mode(browser, port, t):
     t.check("hausbatterie" not in line(report(page, mask=True)) and "renamed** to `sensor.…`" in line(report(page, mask=True)),
             "masked report: the new id is left out", line(report(page, mask=True)))
     done(page)
+
+    # Masked, the configuration names no loadpoint, vehicle, picture address or
+    # entity of the vehicle's integration, and a loadpoint has the same mask in
+    # the configuration and in the table.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="debug")
+    page.evaluate("""() => { window.__card._debugReturn = { mode: 'vehicle', title: 'Mein Auto', vehicle: 'ex30', vehicles: ['id7'],
+        repeating_plan_vehicles: ['EX30'], loadpoints: ['openwb', 'wp'], no_plan: ['wp'], no_pv: true, stats_exclude_loadpoints: ['wp'],
+        vehicle_image: 'https://home.example.org/ex30.png', vehicle_image_connected: '/local/ex30-plugged.png',
+        vehicle_entities: { location: 'device_tracker.volvo_ex30_standort', actions: ['button.volvo_ex30_flash'] } }; }""")
+    rep = report(page, mask=True)
+    cfg = rep.split("**Card configuration**", 1)[-1].split("```", 2)[1] if "**Card configuration**" in rep else ""
+    leaks = [w for w in ("ex30", "id7", "example.org", "volvo", "mein auto", "openwb", "wp\n", "- wp") if w in cfg.lower()]
+    t.check(cfg and not leaks, "masked report: the configuration names no loadpoint, vehicle, picture or vehicle entity",
+            f"leaks {leaks}: {cfg[:400]}")
+    t.check("vehicle: vehicle_1" in cfg and "- vehicle_2" in cfg and "repeating_plan_vehicles:\n  - vehicle_1" in cfg
+            and '"location":"device_tracker.***"' in cfg and "no_pv: true" in cfg,
+            "masked report: vehicles as vehicle_N (EX30 and ex30 alike), entity ids keep their domain, true stays", cfg[:400])
+    t.check("no_plan:\n  - lp_2" in cfg and "stats_exclude_loadpoints:\n  - lp_2" in cfg and "loadpoints:\n  - lp_1\n  - lp_2" in cfg
+            and "| `lp_2` |" in rep,
+            "masked report: one mask per loadpoint, in the configuration and the table alike", cfg[:400])
+    done(page)
     page = new_page(browser, 480, 1600)
     open_card(page, port, mode="debug", drop=["sensor.evcc_battery_soc"])
     page.evaluate("window.__card._registryRead = false; window.__card._lastRenderKey = null; window.__card._render()")

@@ -1,6 +1,10 @@
 import { EVCC_CARD_VERSION, FEATURES, HA_EVCC_MIN_VERSION, MODE_REQUIRED } from "../core/constants.js";
-import { discoverEntities, disabledCardEntities, installedPrefixes } from "../core/entity-discovery.js";
+import { discoverEntities, discoverVehicles, disabledCardEntities, installedPrefixes } from "../core/entity-discovery.js";
 import { escHtml } from "../utils/html.js";
+
+// Config keys that hold loadpoint or vehicle names, masked in the debug report.
+const LP_NAME_KEYS      = ["loadpoint", "loadpoints", "no_plan", "no_pv", "stats_exclude_loadpoints"];
+const VEHICLE_NAME_KEYS = ["vehicle", "vehicles", "repeating_plan_vehicles"];
 
 // Debug mode: expected entities, config dump, debug report. Methods are mixed into EvccCard.prototype.
 export const debugView = {
@@ -108,16 +112,41 @@ export const debugView = {
     }));
   },
 
+  // The masks of the debug report, one per name for the config and the
+  // tables alike: loadpoints as lp_N in the order discovery finds them,
+  // vehicles as vehicle_N (compared without case, as the card does). A name
+  // the installation does not have gets the next number.
+  _debugMasks() {
+    const prefix = this._getPrefix();
+    const lps      = this._hass ? Object.keys(discoverEntities(this._hass, prefix).loadpoints) : [];
+    const vehicles = this._hass ? Object.keys(discoverVehicles(this._hass, prefix)) : [];
+    const masker = (names, tag, fold) => {
+      const map = new Map(names.map((n, i) => [fold(n), `${tag}_${i + 1}`]));
+      return n => {
+        const k = fold(String(n));
+        if (!map.has(k)) map.set(k, `${tag}_${map.size + 1}`);
+        return map.get(k);
+      };
+    };
+    return { lp: masker(lps, "lp", n => n), vehicle: masker(vehicles, "vehicle", n => n.toLowerCase()) };
+  },
+
   _formatConfigYaml(cfg, maskNames = false) {
     if (!cfg || typeof cfg !== "object") return String(cfg ?? "—");
     const out = ["type: custom:evcc-card"];
-    const lpMaskCount = { i: 0 };
+    const masks = maskNames ? this._debugMasks() : null;
+    // Names, and what can carry one: the entity ids of the vehicle's own
+    // integration and the picture addresses (a domain, a file name).
+    const names  = (val, mask) => Array.isArray(val) ? val.map(mask) : typeof val === "string" ? mask(val) : val;
+    const entity = v => typeof v === "string" && v.includes(".") ? `${v.slice(0, v.indexOf("."))}.***` : v;
     const maskValue = (key, val) => {
       if (!maskNames) return val;
       if (key === "title") return "***";
-      if (key === "loadpoint" || key === "loadpoints" || key === "no_plan" || key === "no_pv" || key === "repeating_plan_vehicles") {
-        if (Array.isArray(val)) return val.map(() => `lp_${++lpMaskCount.i}`);
-        if (typeof val === "string") return `lp_${++lpMaskCount.i}`;
+      if (LP_NAME_KEYS.includes(key))      return names(val, masks.lp);
+      if (VEHICLE_NAME_KEYS.includes(key)) return names(val, masks.vehicle);
+      if (key.startsWith("vehicle_image") && typeof val === "string") return "***";
+      if (key === "vehicle_entities" && val && typeof val === "object") {
+        return Object.fromEntries(Object.entries(val).map(([role, v]) => [role, Array.isArray(v) ? v.map(entity) : entity(v)]));
       }
       return val;
     };
@@ -342,9 +371,9 @@ ${this._renderDisabledSection()}
 
     const lpNames    = Object.keys(loadpoints);
     const meterNames = Object.keys(meters);
-    const lpMask    = Object.fromEntries(lpNames.map((n, i)    => [n, `lp_${i+1}`]));
     const meterMask = Object.fromEntries(meterNames.map((n, i) => [n, `meter_${i+1}`]));
-    const dispLp    = n => maskNames ? lpMask[n]    : n;
+    const masks     = this._debugMasks();
+    const dispLp    = n => maskNames ? masks.lp(n) : n;
     const dispMeter = n => maskNames ? meterMask[n] : n;
 
     const expectedSite = this._filterIndexedExpected(allSite, site);
