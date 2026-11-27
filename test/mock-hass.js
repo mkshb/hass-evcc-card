@@ -47,6 +47,7 @@
 //   automatic: "off" | "battery" | "full"  ha-evcc 2026.11.2's optimizer switch (on) and
 //            automatic control select at that level, enabled; "disabled": the
 //            optimizer switched off, the level with it at "off" as evcc sets it
+//   capsLate: n             the first n evcc_intg/capabilities answers lack the loadpoint list
 //   capsVersion: "2026.6.3"  the version evcc_intg/capabilities reports; 2026.6.3
 //            also leaves out the loadpoint list, as that release did
 // A battery SoC by time of day: charges from 9 to 14 h, discharges overnight.
@@ -56,7 +57,7 @@ function mockSoc(t) {
   return Math.max(5, Math.min(100, Math.round(v)));
 }
 
-export async function createMockHass({ batteryExt = false, optimizer = false, language = "de", ws = true, set = {}, attrs = {}, disable = [], rename = null, tariff = "price", second = null, wsName = null, admin = true, drop = [], vehicleDevice = true, optimize = false, capsVersion = null, dynamic = false, automatic = null, move = {} } = {}) {
+export async function createMockHass({ batteryExt = false, optimizer = false, language = "de", ws = true, set = {}, attrs = {}, disable = [], rename = null, tariff = "price", second = null, wsName = null, admin = true, drop = [], vehicleDevice = true, optimize = false, capsVersion = null, capsLate = 0, dynamic = false, automatic = null, move = {} } = {}) {
   const base = new URL("./fixtures/", import.meta.url);
   const json = (p) => fetch(new URL(p, base)).then(r => r.ok ? r.json() : Promise.reject(new Error(`fixture ${p}: ${r.status}`)));
 
@@ -276,6 +277,12 @@ export async function createMockHass({ batteryExt = false, optimizer = false, la
         case "config/entity_registry/list":
           return Promise.resolve(registry);
         case "evcc_intg/capabilities":
+          if (fx && capsLate > 0) {
+            // ha-evcc before its entry is set up: an answer without the loadpoint list.
+            capsLate--;
+            const { loadpoints, ...early } = fx.capabilities;
+            return Promise.resolve(early);
+          }
           return fx ? Promise.resolve(fx.capabilities) : Promise.reject(new Error("mock: WebSocket data API not available"));
         case "evcc_intg/forecast": {
           const f = fx?.forecast[msg.kind];

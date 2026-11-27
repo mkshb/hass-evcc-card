@@ -153,11 +153,12 @@ def done(page):
 
 def open_card(page, port, config=None, mode=None, dark=False, width=400, lang="de", ws=True, set=None, disable=None,
               rename=None, attrs=None, tariff=None, second=None, wsname=None, admin=True, drop=None,
-              vehicle_device=True, optimizer=False, battery_ext=False, optimize=False, caps_version=None, dynamic=False,
+              vehicle_device=True, optimizer=False, battery_ext=False, optimize=False, caps_version=None, caps_late=0, dynamic=False,
               automatic=None, move=None):
     q = {"w": width, "lang": lang}
     if dynamic: q["dyn"] = 1 if dynamic is True else dynamic
     if caps_version: q["capsver"] = caps_version
+    if caps_late: q["capslate"] = caps_late
     if optimizer: q["optimizer"] = 1 if optimizer is True else optimizer
     if battery_ext: q["battext"] = 1
     if optimize: q["optimize"] = 1
@@ -351,6 +352,57 @@ def min_version(browser, port, t):
     page.wait_for_timeout(300)
     t.check("2026.6.4" not in page.locator(in_card("ha-card")).inner_text() and not errors,
             "a current ha-evcc shows no version note", "; ".join(errors)[:300])
+    done(page)
+
+    # ha-evcc answers before its entry is set up, then without the loadpoint
+    # list. A current ha-evcc is asked again until the list is there; one that
+    # never has it (2026.6.3) is not.
+    t.group("min version - loadpoint list missing at start")
+    caps_calls = lambda page: page.evaluate("window.__hass.wsCalls.filter(m => m.type === 'evcc_intg/capabilities').length")
+    retry_now  = """() => { const c = window.__card; clearTimeout(c._capsRetryTimer); c._capsRetryTimer = null;
+        c._capsRetryMs = 50; c._scheduleCapsRetry(); }"""
+    page = new_page(browser, 480, 900)
+    errors = open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, lang="en", caps_late=1)
+    page.wait_for_timeout(300)
+    t.check(page.evaluate("Object.keys(window.__card._lpIndexMap).length") == 0 and page.evaluate("!!window.__card._capsRetryTimer"),
+            "an answer without the list: no index map yet, a new probe is scheduled", "")
+    page.evaluate(retry_now); page.wait_for_timeout(400)
+    t.check(page.evaluate("window.__card._lpIndexMap.openwb") == 1 and caps_calls(page) == 2
+            and not page.evaluate("!!window.__card._capsRetryTimer") and not errors,
+            "the next probe brings the list, and the probing stops", f"{caps_calls(page)} probes, map {page.evaluate('window.__card._lpIndexMap')}")
+    done(page)
+    # A probe asked again that fails (a dropped connection) says nothing about
+    # ha-evcc: the answer held stays, no "too old" note, and the next probe is
+    # scheduled. A first probe that fails still marks ha-evcc too old (min_version).
+    page = new_page(browser, 480, 900)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, lang="en", caps_late=1)
+    page.wait_for_timeout(300)
+    # The card holds a copy of hass after every mock update: both get the patch.
+    page.evaluate("""() => { const orig = window.__hass.callWS.bind(window.__hass); let once = true;
+        const ws = m => m.type === 'evcc_intg/capabilities' && once ? (once = false, window.__capsDropped = true, Promise.reject(new Error('dropped'))) : orig(m);
+        window.__hass.callWS = ws; window.__card._hass.callWS = ws; }""")
+    # The probe now; the one it schedules waits long enough to be seen pending.
+    page.evaluate(retry_now); page.evaluate("window.__card._capsRetryMs = 60000"); page.wait_for_timeout(400)
+    t.check(page.evaluate("window.__capsDropped === true")
+            and not page.evaluate("window.__card._haEvccTooOld()") and page.evaluate("window.__card._caps.commands.length") > 0
+            and page.evaluate("!!window.__card._capsRetryTimer"),
+            "a failed probe asked again keeps the answer held and schedules the next",
+            f"tooOld {page.evaluate('window.__card._haEvccTooOld()')}, commands {page.evaluate('window.__card._caps.commands.length')}")
+    page.evaluate(retry_now); page.wait_for_timeout(400)
+    t.check(page.evaluate("window.__card._lpIndexMap.openwb") == 1 and not page.evaluate("!!window.__card._capsRetryTimer"),
+            "… and the probe after it brings the list", json.dumps(page.evaluate("window.__card._lpIndexMap")))
+    done(page)
+    page = new_page(browser, 480, 900)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, lang="en", caps_version="2026.6.3")
+    page.wait_for_timeout(300)
+    t.check(not page.evaluate("!!window.__card._capsRetryTimer") and caps_calls(page) == 1,
+            "2026.6.3, which has no list at all, is not asked again", f"{caps_calls(page)} probes")
+    # Without an entry id (registry not readable) the probe leaves entry_id
+    # out: ha-evcc takes it as an optional string, null fails its schema.
+    page.evaluate("() => { const c = window.__card; c._entryId = null; c._capsLoaded = false; c._capsLoading = null; c._loadCapabilities(); }")
+    page.wait_for_timeout(300)
+    last_probe = page.evaluate("window.__hass.wsCalls.filter(m => m.type === 'evcc_intg/capabilities').pop()")
+    t.check(last_probe is not None and "entry_id" not in last_probe, "without an entry id the probe sends no entry_id: null", json.dumps(last_probe))
     done(page)
 
 
