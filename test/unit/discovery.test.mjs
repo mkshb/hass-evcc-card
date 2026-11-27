@@ -129,6 +129,18 @@ test("the domain is part of the match", () => {
   assert.equal(featureKeyOf("sensor.evcc_openwb_limit_soc"), null, "no sensor feature with that suffix");
 });
 
+// ha-evcc names the vehicle's default limit like the loadpoint's limit, as a
+// select. Whichever HA lists first, the slider must get the number.
+test("the limit of the charge is the number, never the vehicle's select", () => {
+  const states = {
+    "select.evcc_openwb_limit_soc":     { state: "90" },
+    "number.evcc_openwb_limit_soc":     { state: "80" },
+    "sensor.evcc_openwb_charge_power":  { state: "0" },
+  };
+  assert.equal(discoverEntities({ states }).loadpoints.openwb.limit_soc, "number.evcc_openwb_limit_soc");
+  assert.equal(featureKeyOf("select.evcc_openwb_limit_soc"), null);
+});
+
 test("a custom prefix is honoured and a foreign entity yields null", () => {
   assert.equal(featureKeyOf("number.myevcc_openwb_limit_soc", "myevcc_"), "limit_soc");
   assert.equal(featureKeyOf("number.myevcc_openwb_limit_soc"), null, "wrong prefix must not match");
