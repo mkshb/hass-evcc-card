@@ -72,7 +72,7 @@ export const gridView = {
       const unit  = ents.vehicle_soc ? unitStr(this._hass, ents.vehicle_soc) : "";
       const socV  = numVal(this._hass, ents.vehicle_soc);
       const soc   = socV !== null ? `${Math.round(socV)} ${unit}` : "";
-      const lpTitle = this._hass?.states[ents.mode]?.attributes?.loadpoint_title ?? lpName;
+      const lpTitle = this._loadpointTitle(lpName, ents);
       return chip("var(--evcc-blue)", lpTitle, soc ? `${fmtKw(lpPow)} · ${soc}` : fmtKw(lpPow), ents.charge_power, lpPow);
     }).join("");
 

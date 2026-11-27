@@ -425,7 +425,7 @@ export const siteView = {
       const unit  = ents.vehicle_soc ? unitStr(this._hass, ents.vehicle_soc) : "";
       const socV  = numVal(this._hass, ents.vehicle_soc);
       const val   = socV !== null ? `${Math.round(socV)} ${unit}` : "";
-      const title = this._hass?.states[ents.mode]?.attributes?.loadpoint_title ?? lpName;
+      const title = this._loadpointTitle(lpName, ents);
       const icon  = svg(unit.includes("°") ? SITE_MDI.heat : SITE_MDI.ev, "var(--secondary-text-color)");
       return row(icon, val ? `${title} – ${val}` : title, kw(ents.charge_power), "site-pw-blue", true, ents.charge_power);
     }).join("");

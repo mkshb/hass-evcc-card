@@ -280,6 +280,19 @@ def render_smoke(browser, port, t):
                 f"{mode}: a missing value shows no 0 % and no NaN", f"{found} {'; '.join(errors)[:120]} {txt[:240]}")
         done(page)
 
+    # The loadpoints are named with evcc's title wherever a mode lists them
+    # (_loadpointTitle), not with the slug of their entity ids.
+    t.group("render - loadpoint titles")
+    for mode, sel in (("site", ".site-row-name"), ("grid", ".s2-chip-name"), ("flow", ".site-row-name")):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": mode})
+        page.wait_for_timeout(300)
+        names = page.evaluate(f"[...window.__card.shadowRoot.querySelectorAll('{sel}')].map(e => e.textContent.trim())")
+        starts = lambda p: any(x == p or x.startswith(p + " ") for x in names)
+        t.check(not errors and starts("openWB") and starts("WP") and not starts("openwb") and not starts("wp"),
+                f"{mode}: the loadpoints carry evcc's title", json.dumps(names))
+        done(page)
+
 
 
 def min_version(browser, port, t):
@@ -3308,7 +3321,7 @@ def stable_height(browser, port, t):
     out = dict(rows(1))
     t.check(out.get("Einspeisung") is False and any(k.startswith("Batterie laden") for k in out),
             "exporting and charging: grid and battery among the consumers", json.dumps(out))
-    t.check(out.get("Ladepunkt") is True and any(k.startswith("openwb") and v for k, v in out.items()),
+    t.check(out.get("Ladepunkt") is True and any(k.startswith("openWB") and v for k, v in out.items()),
             "loadpoints without power stay, dimmed", json.dumps(out))
     open_card(page, port, mode="site", set=states["quiet"])
     inn = dict(rows(0))

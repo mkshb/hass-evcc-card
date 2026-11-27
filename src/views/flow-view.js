@@ -55,7 +55,7 @@ export const flowView = {
         const isHeat = unit.includes("°");
         consumers.push({
           id: isHeat ? "heat" : "ev",
-          label: lpName,
+          label: this._loadpointTitle(lpName, ents),
           pow: lpPow,
           color: "var(--evcc-blue)",
           entity: ents.charge_power,
