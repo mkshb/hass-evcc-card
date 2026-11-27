@@ -2480,6 +2480,20 @@ def contracts(browser, port, t):
             "browser and HA in different time zones: startdate on HA's clock (07:00 New York → 13:00 Berlin)", json.dumps(sent))
     ctx.close()
 
+    # evcc offers plan targets from 5 to 100 % (PlanStaticSettings.vue): a plan
+    # of 10 % from evcc stands at 10, and 10 can be set.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"]},
+              set={"sensor.evcc_openwb_effective_plan_soc": "10", "sensor.evcc_openwb_effective_plan_time": "2026-09-19T07:00:00+02:00"})
+    t.check(page.locator(in_card("input.plan-soc-range")).input_value() == "10", "a plan of 10 % stands at 10 on the slider",
+            page.locator(in_card("input.plan-soc-range")).input_value())
+    page.locator(in_card("button.plan-soc-val")).click()
+    page.locator(in_card(".slider-edit-input")).fill("10"); page.locator(in_card("[data-edit-ok]")).click()
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
+    t.check(last().get("service") == "set_vehicle_plan" and last()["data"].get("soc") == 10,
+            "a plan target of 10 % goes out as 10", json.dumps(last()))
+    done(page)
+
     # evcc refuses a plan in the past and ha-evcc says so only in a response the
     # card does not read: the plan cannot be set then, like in evcc. The clock
     # of the page stands at 2026-09-18 13:00.

@@ -209,7 +209,7 @@ export const planningView = {
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
                       title="${this._t("sliderEditHint")}">${planState.energy} kWh</button>` : `
               <input type="range" class="plan-soc-range" data-kind="soc"
-                     min="20" max="100" step="5" value="${defaultSoc}"
+                     min="5" max="100" step="5" value="${defaultSoc}"
                      data-lp="${escAttr(lpName)}" />
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
                       title="${this._t("sliderEditHint")}">${defaultSoc} %</button>`}
