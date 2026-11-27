@@ -809,8 +809,12 @@ export class EvccCardEditor extends HTMLElement {
       for (const key of ["no_plan", "no_pv"]) {
         if (next[key] !== undefined && next[key] !== true) next[key] = loadpointOption(next, key, next.loadpoint) || undefined;
       }
-    } else if (next.mode === "priority" && next.loadpoint) {
-      Object.assign(next, { loadpoints: [next.loadpoint], loadpoint: undefined });
+    } else if (next.mode === "priority") {
+      if (next.loadpoint) Object.assign(next, { loadpoints: [next.loadpoint], loadpoint: undefined });
+    } else {
+      // Every other mode takes no loadpoint selection; one left over from
+      // before would only sit unseen in the config.
+      Object.assign(next, { loadpoint: undefined, loadpoints: undefined });
     }
     // The repeatplan mode shows one vehicle like the vehicle mode: a list of
     // one from before becomes its `vehicle`.

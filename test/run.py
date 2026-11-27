@@ -390,6 +390,15 @@ def vehicle_mode(browser, port, t):
             "switching a repeating plan calls switch.turn_on on the plan entity", json.dumps(calls[-1:]))
     done(page)
 
+    # `loadpoint` belongs to the loadpoint modes; left in a vehicle card from
+    # before, it must not hide the loadpoint the vehicle is plugged into.
+    page, errors = card(config={"mode": "vehicle", "vehicle": "ex30", "loadpoint": "wp"})
+    ex30 = page.locator(block("ex30"))
+    t.check(not errors and ex30.locator(".vehicle-lp").count() == 1 and ex30.locator(".vehicle-lp").inner_text().strip() == "openWB",
+            "a leftover loadpoint option does not hide the vehicle's loadpoint",
+            f"{ex30.locator('.vehicle-lp').all_inner_texts()}; {'; '.join(errors)[:150]}")
+    done(page)
+
     # The other vehicle, on a card of its own: evcc cannot reach it, so it has no
     # values, no plans and no totals, and says so instead of showing 0 %.
     page, errors = card(config={"mode": "vehicle", "vehicle": "id7"})
@@ -2063,6 +2072,10 @@ def editor(browser, port, t):
     mount({"mode": "priority"})
     cb("loadpoints", "openwb").check()
     t.check(last().get("loadpoints") == ["openwb"], "the priority mode keeps the list of loadpoints", json.dumps(last()))
+    mount({"mode": "loadpoint", "loadpoint": "wp"})
+    fm("mode").select_option("vehicle"); page.wait_for_timeout(300)
+    t.check(last().get("mode") == "vehicle" and "loadpoint" not in last() and "loadpoints" not in last(),
+            "a mode without a loadpoint field drops the loadpoint of the mode before", json.dumps(last()))
     mount({"mode": "loadpoint"})
 
     # --- mode switch re-renders the form -----------------------------------------

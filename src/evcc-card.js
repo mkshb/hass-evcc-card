@@ -590,7 +590,9 @@ export class EvccCard extends HTMLElement {
             : this._config.mode === "forecast"
             ? this._renderForecastBlock(site, loadpoints)
             : this._config.mode === "vehicle"
-            ? this._renderVehicleMode(lpEnabled)
+            // The vehicle can be at any loadpoint: `loadpoint` and `loadpoints`
+            // do not apply here, also when left over from another mode.
+            ? this._renderVehicleMode(partitionDisabledLoadpoints(this._hass, loadpoints).enabled)
             : this._config.mode === "site"
               ? this._renderSiteBlock(site, loadpoints)
               : this._config.mode === "flow"
