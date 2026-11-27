@@ -347,6 +347,7 @@
   "planPreviewDuration": "Trajanje",
   "planPreviewPower": "Snaga",
   "planPreviewCost": "Procijenjeni trošak",
+  "planPreviewCo2": "⌀ CO₂ emisije",
   "planPreviewNoCharge": "Punjenje nije potrebno za ovaj cilj.",
   "phaseAuto": "Auto",
   "editorElementStatsFooter": "Podnožje statistika",

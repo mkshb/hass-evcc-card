@@ -1037,7 +1037,8 @@ def vehicle_mode(browser, port, t):
     done(page)
 
     page, errors = card(set={"sensor.evcc_openwb_effective_plan_time": "2030-01-04T06:00:00+00:00",
-                             "sensor.evcc_openwb_effective_plan_soc": "70", "binary_sensor.evcc_openwb_plan_active": "on"})
+                             "sensor.evcc_openwb_effective_plan_soc": "70", "binary_sensor.evcc_openwb_plan_active": "on",
+                             "sensor.evcc_openwb_vehicle_plans_time": "2030-01-04T06:00:00+00:00"})
     fold = page.locator(block("ex30")).locator('[data-vehicle-fold="plan"]')
     t.check(fold.locator(".plan-badge.active").count() == 1 and "70 %" in fold.inner_text() and ":00" in fold.inner_text(),
             "folded, the line says when, how far and that it charges by plan", fold.inner_text())
@@ -2555,7 +2556,8 @@ def contracts(browser, port, t):
     page.evaluate("window.__card._planState.openwb.badge.ts -= 91000")
     push_states(page)
     t.check(badge_text() == "Kein Plan" and held() is None, "90 s on, HA's report names the badge again", f"{badge_text()} {held()}")
-    push_states(page, {"sensor.evcc_openwb_effective_plan_time": "2030-01-04T07:00:00+01:00"})
+    push_states(page, {"sensor.evcc_openwb_effective_plan_time": "2030-01-04T07:00:00+01:00",
+                       "sensor.evcc_openwb_vehicle_plans_time": "2030-01-04T07:00:00+01:00"})
     t.check(badge_text() == "Geplant" and held() is None, "a plan reported by HA reads Geplant", f"{badge_text()} {held()}")
     # Saving a plan HA already reports holds no badge of its own: a plan that
     # starts to charge reads so at once.
@@ -2568,7 +2570,8 @@ def contracts(browser, port, t):
     page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(400)
     push_states(page)
     t.check(badge_text() == "Kein Plan", "after a delete the badge says Kein Plan until HA reports", badge_text())
-    push_states(page, {"binary_sensor.evcc_openwb_plan_active": "off", "sensor.evcc_openwb_effective_plan_time": "unknown"})
+    push_states(page, {"binary_sensor.evcc_openwb_plan_active": "off", "sensor.evcc_openwb_effective_plan_time": "unknown",
+                       "sensor.evcc_openwb_vehicle_plans_time": "unknown"})
     t.check(badge_text() == "Kein Plan" and held() is None, "HA reports the delete: the badge is HA's again", f"{badge_text()} {held()}")
     done(page)
 
@@ -2619,9 +2622,10 @@ def contracts(browser, port, t):
             json.dumps(svc(page)[n:]))
     done(page)
 
-    # plan delete needs an active plan → state override
+    # plan delete needs a plan of the vehicle's own → state override
     page = new_page(browser, 480, 1400)
-    open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]}, set={"binary_sensor.evcc_openwb_plan_active": "on"})
+    open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]}, set={"binary_sensor.evcc_openwb_plan_active": "on",
+              "sensor.evcc_openwb_vehicle_plans_time": "2026-09-19T07:00:00+02:00"})
     t.check(page.locator(in_card("button.plan-btn.delete")).count() == 1, "delete button shown while a plan is active")
     page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(300)
     t.check(last() == exp("evcc_intg", "del_vehicle_plan", {"vehicle": "db:18", "config_entry_id": entry}), "delete plan → evcc_intg.del_vehicle_plan", json.dumps(last()))
@@ -2732,6 +2736,10 @@ def contracts(browser, port, t):
         page.locator(in_card("select.vehicle-select")).select_option("db:38"); page.wait_for_timeout(400)
         t.check(last() == exp("select", "select_option", {"entity_id": "select.evcc_openwb_vehicle_name", "option": "db:38"}),
                 f"{mode}: a pick assigns the vehicle in evcc", json.dumps(last()))
+        # The state is the new vehicle at once, the attributes still the old
+        # one's: the header must not put the old name on the new vehicle.
+        picked_name = page.locator(in_card(".vehicle-pick-name")).inner_text().strip()
+        t.check(picked_name != "EX30", f"{mode}: right after the pick the old vehicle's name is not shown", picked_name)
         if mode == "compact":
             tabs = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('button.compact-tab')].map(b => b.dataset.tab)")
             t.check(tabs == ["0", "1", "3"], "compact with no_plan: no empty plan tab", json.dumps(tabs))
@@ -2802,6 +2810,41 @@ def contracts(browser, port, t):
     open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"},
               attrs={"select.evcc_openwb_vehicle_name": {"options": ["null"]}})
     t.check(page.locator(in_card("select.vehicle-select")).count() == 0, "no vehicle in evcc: nothing to pick", "")
+    done(page)
+
+    # evcc's effective plan names the next repeating plan too, which no delete
+    # service touches: delete only for a plan of the vehicle's own.
+    future = {"sensor.evcc_openwb_effective_plan_time": "2026-09-19T07:00:00+02:00", "sensor.evcc_openwb_effective_plan_soc": "80"}
+    for own, want, label in ((None, 0, "only a repeating plan: no delete button"),
+                             ("2026-09-19T07:00:00+02:00", 1, "a plan of the vehicle's own: delete")):
+        page = new_page(browser, 480, 1800)
+        st = dict(future, **({"sensor.evcc_openwb_vehicle_plans_time": own} if own else {}))
+        open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"}, set=st)
+        t.check(page.locator(in_card("button.plan-btn.delete")).count() == want and page.locator(in_card(".plan-badge")).inner_text().strip() == "Geplant",
+                label, f"{page.locator(in_card('button.plan-btn.delete')).count()} button(s)")
+        done(page)
+    # A plan of its own deleted beside a repeating plan: HA still reports the
+    # repeating one as the plan. The badge says Kein Plan until HA reports the
+    # delete, then names the repeating plan at once, not after 90 s.
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"},
+              set=dict(future, **{"sensor.evcc_openwb_vehicle_plans_time": "2026-09-19T09:00:00+02:00"}))
+    badge_text = lambda: page.locator(in_card(".plan-badge")).inner_text().strip()
+    page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(400)
+    push_states(page)
+    t.check(badge_text() == "Kein Plan", "own plan deleted: Kein Plan until HA reports", badge_text())
+    push_states(page, {"sensor.evcc_openwb_vehicle_plans_time": "unknown"})
+    t.check(badge_text() == "Geplant", "HA reports the delete, the repeating plan stays: Geplant at once", badge_text())
+    done(page)
+    # In English the preview names the weekday in English; the plan mode says
+    # "current" while the loadpoint charges.
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, lang="en")
+    page.wait_for_timeout(500)
+    marker = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.plan-preview svg text')].map(e => e.textContent).find(x => /\\d\\d:\\d\\d$/.test(x) && x.includes(','))") or ""
+    session = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.session-title')].map(e => e.textContent.trim())")
+    t.check(marker.split(",")[0] in ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"), "the preview names the weekday in the card's language", marker)
+    t.check(any("Current" in x or "current" in x for x in session), "the plan mode says current while the loadpoint charges", json.dumps(session))
     done(page)
 
     # Deleting needs no kWh target, only the 1-based evcc loadpoint index, which the

@@ -174,14 +174,18 @@ export const planningView = {
 
     // The badge names what HA reports. A save or delete sets its own
     // (`planState.badge`) while HA still reports the plan before it: it holds
-    // until HA reports anything else than it did then (`from`), and at most
-    // 90 s, should evcc not have taken the change. Plan state, so a render
-    // in between keeps it (morph.js leaves nothing the card wrote itself).
+    // until HA reports anything else on the plan than it did then (`from`:
+    // active, plan time, the plan of the vehicle's own, the kWh target; a
+    // delete can leave a repeating plan, which keeps the badge at planned),
+    // and at most 90 s, should evcc not have taken the change. Plan state, so
+    // a render in between keeps it (morph.js leaves nothing the card wrote).
     const haBadge = planActive ? "active"
       : planTime && planTime !== "unknown" && planTime !== "unavailable" ? "planned" : "none";
+    const haPlan = [planActive, planTime, ents.vehicle_plans_time ? stateVal(this._hass, ents.vehicle_plans_time) : "",
+      ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : ""].join("|");
     const held = planState.badge;
-    if (held && (held.from !== haBadge || Date.now() - held.ts > 90000)) planState.badge = null;
-    planState.haBadge = haBadge;
+    if (held && (held.from !== haPlan || Date.now() - held.ts > 90000)) planState.badge = null;
+    Object.assign(planState, { haBadge, haPlan });
     const badge = planState.badge?.value ?? haBadge;
     const planBadge = badge === "active"
       ? `<span class="plan-badge active">${this._t("chargingByPlan")}</span>`
@@ -233,7 +237,7 @@ export const planningView = {
         ${this._renderPlanPreview(lpName)}
         <div class="plan-actions">
           <button class="plan-btn save" data-lp="${escAttr(lpName)}"${timePast ? " disabled" : ""}>${this._t("setPlan")}</button>
-          ${(planActive || (planTime && planTime !== "unknown" && planTime !== "unavailable"))
+          ${this._planDeletable(ents, kind, planActive, planTime)
             ? `<button class="plan-btn delete" data-lp="${escAttr(lpName)}">${this._t("deletePlan")}</button>`
             : ""}
         </div>
@@ -245,10 +249,10 @@ export const planningView = {
   // The badge a save or delete holds while HA still reports the plan before
   // it; none when HA already names it so.
   _planBadgeHeld(lpName, value) {
-    const from = this._planState[lpName]?.haBadge;
-    if (from == null) return null;
-    if (value === "planned" ? from !== "none" : from === "none") return null;
-    return { value, from, ts: Date.now() };
+    const { haBadge, haPlan } = this._planState[lpName] ?? {};
+    if (haBadge == null) return null;
+    if (value === "planned" ? haBadge !== "none" : haBadge === "none") return null;
+    return { value, from: haPlan, ts: Date.now() };
   },
 
   // The vehicles of a loadpoint's vehicle select, named as evcc names them, for
@@ -265,10 +269,25 @@ export const planningView = {
     if (!ids.some(id => id !== "null") || !ids.includes(current)) return null;
     const vehicle   = st.attributes.vehicle ?? null;
     const connected = !!ents.connected && isOn(this._hass, ents.connected);
+    // Right after a pick the state is the new vehicle while the attributes
+    // still describe the one before (the noted value, actions.js): its name
+    // counts only for the vehicle it belongs to (evccName).
+    const own  = vehicle && (!vehicle.evccName || vehicle.evccName === current);
     const name = id => id === "null" ? this._t(connected ? "vehicleGuest" : "vehicleNone")
-      : id === current && vehicle?.name && vehicle.name !== "null" ? vehicle.name
+      : id === current && own && vehicle?.name && vehicle.name !== "null" ? vehicle.name
       : this._hass.localize(`component.evcc_intg.entity.select.vehiclename.state.${String(id).toLowerCase()}`) || id;
     return { entityId, current, options: ids.map(id => ({ id, name: name(id) })) };
+  },
+
+  // Whether there is a plan to delete. evcc's effective plan time names the
+  // next repeating plan too, which the delete services do not touch: a SoC
+  // plan of its own reads from the vehicle's plan time, a kWh plan from its
+  // energy. Without those sensors, the effective plan as before.
+  _planDeletable(ents, kind, planActive, planTime) {
+    const set = v => !!v && v !== "unknown" && v !== "unavailable" && new Date(v).getFullYear() > 2000;
+    if (kind === "soc" && ents.vehicle_plans_time) return set(stateVal(this._hass, ents.vehicle_plans_time));
+    if (kind === "energy" && ents.plan_energy) return parseFloat(stateVal(this._hass, ents.plan_energy)) > 0;
+    return planActive || set(planTime);
   },
 
   // A target time that is not ahead of now: evcc refuses such a plan ("timestamp
@@ -478,8 +497,7 @@ export const planningView = {
         const frac = (targetTs - slotsStart) / (slotsEnd - slotsStart);
         const tx = ML + xOffset + frac * totalBarW;
         const td = new Date(targetTs);
-        const dayNames = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
-        const tLabel = `${dayNames[td.getDay()]}, ${String(td.getHours()).padStart(2,"0")}:${String(td.getMinutes()).padStart(2,"0")}`;
+        const tLabel = `${this._t("weekday" + td.getDay())}, ${String(td.getHours()).padStart(2,"0")}:${String(td.getMinutes()).padStart(2,"0")}`;
         targetMarker = `
           <line x1="${tx}" y1="${MT + CH}" x2="${tx}" y2="${MT + CH + 14}"
             stroke="var(--evcc-green,#22c55e)" stroke-width="1.5"/>
@@ -496,16 +514,20 @@ export const planningView = {
     const durStr  = fmtDuration(preview.duration ?? 0);
     const powerKw = fmtNum((preview.power ?? 0) / 1000, 1);
 
-    // Average cost/emission from plan slots
-    const planSlots = preview.plan || [];
-    const avgVal = planSlots.length > 0
-      ? planSlots.reduce((sum, r) => sum + (r.value ?? 0), 0) / planSlots.length
-      : 0;
+    // Average cost/emission of the plan's slots, weighted by their length and
+    // without the slots that have no value, as evcc does (Preview.vue avgValue).
+    let hours = 0, weighted = 0;
+    for (const r of preview.plan || []) {
+      const s = evccDate(r.start)?.getTime(), e = evccDate(r.end)?.getTime();
+      if (!r.value || s == null || e == null || e <= s) continue;
+      hours += (e - s) / 3600000; weighted += (e - s) / 3600000 * r.value;
+    }
+    const avgVal = hours ? weighted / hours : null;
 
     const isCo2 = preview.smartCostType === "co2";
     const currency = preview.currency || "€";
-    const avgLabel = isCo2 ? "CO₂-Emission Ø" : `${this._t("planPreviewCost")} Ø`;
-    const avgStr = isCo2
+    const avgLabel = isCo2 ? this._t("planPreviewCo2") : `${this._t("planPreviewCost")} Ø`;
+    const avgStr = avgVal === null ? "–" : isCo2
       ? `${Math.round(avgVal)} g/kWh`
       : escHtml(fmtPrice(avgVal, currency, this._hass?.language));
 
@@ -525,7 +547,7 @@ export const planningView = {
     if (Object.keys(loadpoints).length === 0) return this._renderEmpty(loadpoints);
     return Object.entries(loadpoints).map(([lpName, ents]) => {
       const planHtml    = this._renderPlanBlock(lpName, ents, true);
-      const sessionHtml = this._renderSessionInfo(ents);
+      const sessionHtml = this._renderSessionInfo(ents, !!ents.charging && isOn(this._hass, ents.charging));
       if (!planHtml) return "";
       return `
         <div class="loadpoint">

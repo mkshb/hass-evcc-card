@@ -347,6 +347,7 @@
   "planPreviewDuration": "Durée",
   "planPreviewPower": "Puissance",
   "planPreviewCost": "Coût estimé",
+  "planPreviewCo2": "Émissions de CO₂ ⌀",
   "planPreviewNoCharge": "Aucune charge nécessaire pour cet objectif.",
   "phaseAuto": "Auto",
   "editorElementStatsFooter": "Pied de statistiques",

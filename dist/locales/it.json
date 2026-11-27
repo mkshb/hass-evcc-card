@@ -347,6 +347,7 @@
   "planPreviewDuration": "Durata",
   "planPreviewPower": "Potenza",
   "planPreviewCost": "Costo stimato",
+  "planPreviewCo2": "Emissione media CO₂",
   "planPreviewNoCharge": "Nessuna ricarica necessaria per questo obiettivo.",
   "phaseAuto": "Auto",
   "editorElementStatsFooter": "Riepilogo statistiche",

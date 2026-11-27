@@ -22,9 +22,10 @@ export const evccApi = {
     return !this._caps?.commands?.length || versionBelow(this._caps.version, HA_EVCC_MIN_VERSION);
   },
 
-  // Probe capabilities once. Older ha-evcc versions lack the command and the
-  // callWS rejects — we then mark the feature set empty so the UI degrades.
-  // `force` asks again although an answer is held (see _scheduleCapsRetry).
+  // Probe capabilities, once per entry and again while the loadpoint list is
+  // missing (`force` asks although an answer is held, see _scheduleCapsRetry).
+  // Older ha-evcc versions lack the command and the callWS rejects: a first
+  // probe then marks the feature set empty so the UI degrades.
   _loadCapabilities(force = false) {
     if ((this._capsLoaded && !force) || this._capsLoading || !this._hass) return this._capsLoading;
     // A prefix change swaps the entry while this is in flight; the answer for
