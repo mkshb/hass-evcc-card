@@ -358,7 +358,8 @@ export const batteryView = {
   // The SoC history from the HA recorder, cached per window (by its start
   // hour, so a window that moves with the clock or with the forecast fetches
   // anew). Past windows don't change; the one reaching "now" is refetched
-  // every five minutes.
+  // every five minutes. When that one moves on at the full hour, the hour
+  // before stands in while the new one loads, so the chart does not blink.
   // `convert` turns the recorder's states ({ t, s }) into what is cached; the
   // default makes the SoC curve of them.
   _battHistory(entityId, start, end, convert = null) {
@@ -393,7 +394,9 @@ export const batteryView = {
         this._render();
       });
     }
-    return cached ? cached.points : null;
+    if (cached) return cached.points;
+    const live = end >= Date.now() - HOUR;
+    return (live && this._battHistCache[`${entityId}|${Math.floor(start / HOUR) - 1}`]?.points) || null;
   },
 
   // Time-weighted means per `step`: each state holds until the next one. A

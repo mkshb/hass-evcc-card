@@ -2250,6 +2250,14 @@ def editor(browser, port, t):
     mount({"mode": "priority"})
     cb("loadpoints", "openwb").check()
     t.check(last().get("loadpoints") == ["openwb"], "the priority mode keeps the list of loadpoints", json.dumps(last()))
+    # A loadpoint from YAML stands for the list of one: shown checked, and the
+    # first change writes the list without it ("not both").
+    mount({"mode": "priority", "loadpoint": "wp"})
+    t.check(cb("loadpoints", "wp").is_checked() and count() == 0,
+            "a loadpoint from YAML shows checked in the priority list, without rewriting it", "")
+    cb("loadpoints", "openwb").check()
+    t.check(sorted(last().get("loadpoints") or []) == ["openwb", "wp"] and "loadpoint" not in last(),
+            "a change writes the list and drops the loadpoint", json.dumps(last()))
     mount({"mode": "loadpoint", "loadpoint": "wp"})
     fm("mode").select_option("vehicle"); page.wait_for_timeout(300)
     t.check(last().get("mode") == "vehicle" and "loadpoint" not in last() and "loadpoints" not in last(),
@@ -2380,6 +2388,16 @@ def editor(browser, port, t):
             fm("vehicle").input_value())
     fm("vehicle").select_option("__unset")
     t.check("vehicle" not in last() and "vehicles" not in last(), "back to automatic drops the old list as well", json.dumps(last()))
+    # A list of two refused on a repeatplan card, moved to the vehicle mode:
+    # the list must not stay beside the vehicle picked there ("not both").
+    mount({"mode": "repeatplan", "repeating_plan_vehicles": ["ex30", "id7"]})
+    fm("mode").select_option("vehicle"); page.wait_for_timeout(300)
+    t.check(last().get("mode") == "vehicle" and "repeating_plan_vehicles" not in last(),
+            "a mode other than repeatplan drops the vehicle list", json.dumps(last()))
+    mount({"mode": "vehicle", "repeating_plan_vehicles": ["ex30", "id7"]})
+    fm("vehicle").select_option("id7")
+    t.check(last().get("vehicle") == "id7" and "repeating_plan_vehicles" not in last(),
+            "a vehicle picked beside a leftover list drops the list", json.dumps(last()))
 
     mount({"mode": "vehicle", "vehicle": "ex30", "vehicle_image_charging": "/local/ex30_c.png"})
     # Device and pictures sit in folded panels below the form, closed at first,
@@ -4211,7 +4229,10 @@ def escaping(browser, port, t):
          {"attrs": {"select.evcc_openwb_mode": {"loadpoint_title": TEXT}}}, ".site-table"),
         ("pv device title",  {"mode": "site"},
          {"attrs": {"sensor.evcc_pv_1_power": {"title": TEXT}}}, ".site-block"),
-        ("session names",    {"mode": "stats"}, {"wsname": TEXT}, ".stats"),
+        # The stats show no session names; their currency comes from the unit
+        # of the grid tariff (the forecast is not asked for, see _statsCurrency).
+        ("stats currency",   {"mode": "stats"},
+         {"attrs": {"sensor.evcc_tariff_grid": {"unit_of_measurement": TEXT + "/kWh"}}}, ".stats"),
         ("config dump",      {"mode": "debug", "title": TEXT}, {}, ".debug-yaml"),
         # An attribute payload: the vehicle ids become <option value="…">.
         ("vehicle option id", {"mode": "plan", "loadpoints": ["openwb"]},
@@ -5201,6 +5222,22 @@ def battery_mode(browser, port, t):
             "hide_soc_chart: status with highest/lowest and the settings tabs stay")
     done(page)
 
+    # At the full hour the live window gets a new cache key. While the recorder
+    # answers for it, the hour before stands in: the curve must not blink away.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery")
+    soc_line = lambda: page.locator(in_card('.batt-chart-svg path[stroke="var(--evcc-blue)"]:not([stroke-dasharray])')).count()
+    before = soc_line()
+    page.evaluate("""() => {
+      const h = window.__card._hass, orig = h.callWS.bind(h);
+      h.callWS = msg => msg.type === "history/history_during_period" ? (window.__hass.wsCalls.push(msg), new Promise(() => {})) : orig(msg);
+    }""")
+    page.clock.set_fixed_time("2026-09-18T14:00:00+02:00")
+    page.evaluate("() => { const c = window.__card; c._lastRenderKey = null; c._render(); }")
+    t.check(before == 1 and soc_line() == 1 and len(hist_calls(page)) >= 2,
+            "full hour: the SoC curve stays while the new window loads", f"{before} -> {soc_line()}, {len(hist_calls(page))} requests")
+    done(page)
+
     # with the optimizer: a day back to a day ahead, the forecast dashed, highest/lowest
     page = new_page(browser, 480, 1600)
     errors = open_card(page, port, mode="battery", optimizer=True, set={"sensor.evcc_battery_soc": "83", "sensor.evcc_battery_0_soc": "83"})
@@ -6094,6 +6131,15 @@ def forecast_mode(browser, port, t):
     page, _ = fc_page(config={"mode": "loadpoint"})
     t.check(kinds(page) == [], "a mode without a forecast asks for none", str(kinds(page)))
     done(page)
+    # The currency of the stats and the optimizer comes from the cache or the
+    # unit of the tariff sensor: a request would put the grid tariff into
+    # ha-evcc's refresh for good.
+    for mode in ("stats", "optimizer"):
+        page, errors = fc_page(config={"mode": mode}, optimizer="plan", battery_ext=True)
+        shown = " ".join(page.evaluate("window.__card.shadowRoot.textContent").split())
+        t.check(not errors and kinds(page) == [] and "€" in shown,
+                f"the {mode} mode shows € and asks for no tariff", f"{kinds(page)} {shown[:120]} {errors}")
+        done(page)
     page, _ = fc_page(config={"mode": "forecast", "sections": []})
     t.check(text(page, ".opt-note") == ["Für die Vorhersage ist kein Bereich ausgewählt."], "an empty list says so", str(text(page, ".opt-note")))
     done(page)

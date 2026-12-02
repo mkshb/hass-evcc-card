@@ -67,10 +67,12 @@ export const statisticsView = {
   },
 
   // Currency symbol for session price values (the sessions response carries
-  // none): from the grid tariff forecast, else from the unit of the grid
-  // tariff sensor ("€/kWh"), else none.
+  // none): from a tariff forecast another view of the card fetched anyway,
+  // else from the unit of the grid tariff sensor ("€/kWh"), else none. Only
+  // read from the cache: ha-evcc keeps every tariff kind it was asked for in
+  // its refresh, so asking here would fetch the grid tariff from evcc for good.
   _statsCurrency() {
-    const c = this._wsForecast("grid")?.data?.currency
+    const c = this._wsCache["forecast:grid"]?.result?.data?.currency
            ?? this._wsCache["forecast:planner"]?.result?.data?.currency;
     if (c) return c;
     return priceCurrency(unitStr(this._hass, `sensor.${this._getPrefix()}tariff_grid`)) ?? "";

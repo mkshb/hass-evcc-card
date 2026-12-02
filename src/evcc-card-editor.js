@@ -630,8 +630,12 @@ export class EvccCardEditor extends HTMLElement {
         after: next => { next.loadpoints = undefined; this._fitLoadpoints(next); },
       }));
     } else if (showLoadpoints && lps.length) {
-      fields.push(many("loadpoints", ...this._listField("loadpoints", lps),
-        { label: this._t("editorShowLoadpointsTitle"), helper: this._t("editorShowLoadpointsHint") }));
+      // A `loadpoint` from YAML is the list of one it stands for: shown in the
+      // list and dropped once the list is written, as the card takes only one
+      // of the two.
+      fields.push(many("loadpoints", ...this._listField("loadpoints", lps, { raw: c.loadpoints ?? c.loadpoint }),
+        { label: this._t("editorShowLoadpointsTitle"), helper: this._t("editorShowLoadpointsHint"),
+          after: next => { next.loadpoint = undefined; } }));
     }
     // A card for one loadpoint has no other to hide it among, unless evcc has
     // disabled that one: hiding it then empties the card.
@@ -684,8 +688,8 @@ export class EvccCardEditor extends HTMLElement {
         ...(value !== UNSET && !vSlugs.includes(value) ? [opt(value, value)] : []),
       ], value, {
         label: this._t("editorVehicleTitle"), helper: this._t("editorVehicleHint"),
-        after: next => Object.assign(next, { vehicles: undefined, vehicle_device: undefined, vehicle_image: undefined,
-          vehicle_image_connected: undefined, vehicle_image_charging: undefined, vehicle_entities: undefined }),
+        after: next => Object.assign(next, { vehicles: undefined, repeating_plan_vehicles: undefined, vehicle_device: undefined,
+          vehicle_image: undefined, vehicle_image_connected: undefined, vehicle_image_charging: undefined, vehicle_entities: undefined }),
       }));
       if (selectVehicle(vehicles, c)) fields.push(flag("vehicle_actions", { label: this._t("editorVehicleActions"), section: "content" }));
     }
@@ -811,10 +815,14 @@ export class EvccCardEditor extends HTMLElement {
       Object.assign(next, { loadpoint: undefined, loadpoints: undefined });
     }
     // The repeatplan mode shows one vehicle like the vehicle mode: a list of
-    // one from before becomes its `vehicle`.
-    if (next.mode === "repeatplan" && !next.vehicle) {
-      const list = repeatPlanFilter(next);
+    // one from before becomes its `vehicle`. No other mode reads the list, and
+    // left standing beside a `vehicle` picked later it makes the card refuse
+    // the config.
+    if (next.mode === "repeatplan") {
+      const list = next.vehicle ? null : repeatPlanFilter(next);
       if (list && list.length === 1) Object.assign(next, { vehicle: list[0], repeating_plan_vehicles: undefined });
+    } else {
+      next.repeating_plan_vehicles = undefined;
     }
   }
 
@@ -823,8 +831,7 @@ export class EvccCardEditor extends HTMLElement {
   // the known ones, and a name the installation does not have stays in the
   // list as an option of its own, so nothing is dropped unseen. Vehicle slugs
   // are compared without case, like the card does.
-  _listField(name, known, { nocase = false, label = v => v } = {}) {
-    const raw    = this._config[name];
+  _listField(name, known, { nocase = false, label = v => v, raw = this._config[name] } = {}) {
     const listed = raw === undefined || raw === null || raw === false ? [] : raw === true ? [...known]
       : (Array.isArray(raw) ? raw : [raw]).map(String);
     const value  = listed.map(v => nocase ? (known.find(k => k.toLowerCase() === v.toLowerCase()) ?? v) : v);
