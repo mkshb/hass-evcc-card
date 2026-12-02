@@ -89,6 +89,7 @@ export const planningView = {
 
     const defaultSoc     = this._planState[lpName].soc;
     const defaultDt      = this._planState[lpName].time;
+    const timePast       = this._planTimePast(defaultDt);
 
     const currentVehicleId = vehicleEntityId ? this._hass.states[vehicleEntityId]?.state : null;
 
@@ -221,15 +222,25 @@ export const planningView = {
           ${contHtml}
           ${preHtml}
         </div>
+        ${timePast ? `<div class="plan-past">${escHtml(this._t("planTimeInPast"))}</div>` : ""}
         ${this._renderPlanPreview(lpName)}
         <div class="plan-actions">
-          <button class="plan-btn save" data-lp="${escAttr(lpName)}">${this._t("setPlan")}</button>
+          <button class="plan-btn save" data-lp="${escAttr(lpName)}"${timePast ? " disabled" : ""}>${this._t("setPlan")}</button>
           ${(planActive || (planTime && planTime !== "unknown" && planTime !== "unavailable"))
             ? `<button class="plan-btn delete" data-lp="${escAttr(lpName)}">${this._t("deletePlan")}</button>`
             : ""}
         </div>
       </div>
     `;
+  },
+
+  // A target time that is not ahead of now: evcc refuses such a plan ("timestamp
+  // is in the past"), and ha-evcc reports that only in a service response, so
+  // the card would show a plan evcc never took. Like evcc's targetIsInThePast
+  // (PlanStaticSettings.vue) the plan cannot be set then.
+  _planTimePast(time) {
+    const t = time ? new Date(time).getTime() : NaN;
+    return !isNaN(t) && t <= Date.now();
   },
 
   // evcc's targetIsAboveVehicleLimit (ChargingPlans/Warnings.vue): the plan
@@ -289,8 +300,10 @@ export const planningView = {
     const ts = d.toISOString();
     // Cache-only read: serve the cached preview, prime one fetch if absent.
     // Never refetches on its own → an idle plan card makes zero backend calls.
+    // While an input change waits for its debounced fetch (_requestPlanPreview),
+    // nothing is primed: that fetch asks for the value the input ends on.
     const res = this._wsPlanPreviewCached({ loadpoint: lpIdx, kind: target.kind, value: target.value, timestamp: ts,
-                                            settings: this._planSettingsKey(lpName) });
+                                            settings: this._planSettingsKey(lpName) }, !this._planPreviewDebounce[lpName]);
     if (!res) {
       return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div></div>`;
     }
@@ -695,7 +708,11 @@ export const planningView = {
       input.addEventListener("change", () => {
         const lpName = input.dataset.lp;
         if (this._planState[lpName]) this._planState[lpName].time = input.value;
+        // The debounce first, so the render below finds it pending and asks
+        // for no preview of its own; the note and the locked button follow
+        // the time at once.
         this._requestPlanPreview(lpName);
+        this._lastRenderKey = null; this._render();
       });
     });
 
@@ -724,6 +741,8 @@ export const planningView = {
         const dtValue = state.time || "";
 
         if (!dtValue) { alert(this._t("noTimeAlert")); return; }
+        // The time can pass while the card shows it: checked again on the click.
+        if (this._planTimePast(dtValue)) { this._lastRenderKey = null; this._render(); return; }
 
         const showError = (msg) => {
           const block = btn.closest(".plan-block");
@@ -812,6 +831,7 @@ export const planCss = `
       .plan-badge.active  { background: color-mix(in srgb, var(--evcc-green) 15%, transparent); color: var(--evcc-green); border-color: var(--evcc-green); }
       .plan-projection { display: flex; flex-direction: column; gap: 3px; font-size: .78rem; color: var(--secondary-text-color); margin-bottom: 10px; padding: 7px 10px; background: var(--secondary-background-color, rgba(0,0,0,.08)); border-radius: 6px; }
       .plan-projection strong { color: var(--primary-text-color); }
+      .plan-past { font-size: .78rem; color: var(--error-color, #ef4444); margin: 2px 0 10px; }
       .plan-warning { font-size: .78rem; color: var(--warning-color, #ff9800); margin-bottom: 10px; padding: 7px 10px; background: color-mix(in srgb, var(--warning-color, #ff9800) 10%, transparent); border-radius: 6px; }
       .plan-inputs { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
       .plan-row { display: flex; align-items: center; gap: 8px; font-size: .83rem; flex-wrap: wrap; }
@@ -824,6 +844,7 @@ export const planCss = `
       .plan-btn { flex: 1; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--divider-color); font-size: .8rem; font-weight: 600; cursor: pointer; transition: all .15s; background: transparent; color: var(--primary-text-color); }
       .plan-btn.save { background: var(--primary-color); color: #fff; border-color: var(--primary-color); }
       .plan-btn.save:hover { filter: brightness(1.1); }
+      .plan-btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
       .plan-btn.delete { color: #ef4444; border-color: #ef444466; }
       .plan-btn.delete:hover { background: #ef444422; }
       select.plan-vehicle-select,

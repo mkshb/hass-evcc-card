@@ -46,6 +46,7 @@
   "deletePlan": "🗑 Eliminar plano",
   "planTargetEnergy": "Carga pretendida",
   "planNoTarget": "O plano de carga não pode ser atribuído a um veículo nem a um ponto de carga.",
+  "planTimeInPast": "Escolha um momento no futuro.",
   "planStrategyContinuous": "Carga contínua",
   "planStrategyPrecondition": "Pré-condicionamento",
   "preconditionOff": "Desligado",

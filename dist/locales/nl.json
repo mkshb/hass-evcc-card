@@ -46,6 +46,7 @@
   "deletePlan": "🗑 Planning verwijderen",
   "planTargetEnergy": "Laaddoel",
   "planNoTarget": "Het laadplan kan niet aan een voertuig of laadpunt worden toegewezen.",
+  "planTimeInPast": "Kies een tijd in de toekomst.",
   "planStrategyContinuous": "Continu laden",
   "planStrategyPrecondition": "Preconditionering",
   "preconditionOff": "Uit",

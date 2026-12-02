@@ -46,6 +46,7 @@
   "deletePlan": "🗑 Plan löschen",
   "planTargetEnergy": "Ladeziel",
   "planNoTarget": "Der Ladeplan lässt sich keinem Fahrzeug und keinem Ladepunkt zuordnen.",
+  "planTimeInPast": "Wähle einen Zeitpunkt in der Zukunft.",
   "planStrategyContinuous": "Kontinuierlich laden",
   "planStrategyPrecondition": "Vorkonditionierung",
   "preconditionOff": "Aus",

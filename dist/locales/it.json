@@ -46,6 +46,7 @@
   "deletePlan": "🗑 Elimina piano",
   "planTargetEnergy": "Obiettivo di ricarica",
   "planNoTarget": "Il piano di ricarica non può essere assegnato a un veicolo o a un punto di ricarica.",
+  "planTimeInPast": "Scegli un orario nel futuro.",
   "planStrategyContinuous": "Ricarica continua",
   "planStrategyPrecondition": "Precondizionamento",
   "preconditionOff": "Off",

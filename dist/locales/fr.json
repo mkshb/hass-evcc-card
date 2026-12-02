@@ -46,6 +46,7 @@
   "deletePlan": "🗑 Supprimer le plan",
   "planTargetEnergy": "Objectif de charge",
   "planNoTarget": "Le plan de charge ne peut être attribué à aucun véhicule ni point de charge.",
+  "planTimeInPast": "Choisis une période dans le futur.",
   "planStrategyContinuous": "Charge continue",
   "planStrategyPrecondition": "Préconditionnement",
   "preconditionOff": "Désactivé",

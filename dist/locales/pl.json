@@ -46,6 +46,7 @@
   "deletePlan": "🗑 Usuń plan",
   "planTargetEnergy": "Cel ładowania",
   "planNoTarget": "Planu ładowania nie można przypisać do pojazdu ani punktu ładowania.",
+  "planTimeInPast": "Wybierz czas w przyszłości.",
   "planStrategyContinuous": "Ładowanie ciągłe",
   "planStrategyPrecondition": "Wstępne kondycjonowanie",
   "preconditionOff": "Wył.",

@@ -2363,6 +2363,26 @@ def contracts(browser, port, t):
             "browser and HA in different time zones: startdate on HA's clock (07:00 New York → 13:00 Berlin)", json.dumps(sent))
     ctx.close()
 
+    # evcc refuses a plan in the past and ha-evcc says so only in a response the
+    # card does not read: the plan cannot be set then, like in evcc. The clock
+    # of the page stands at 2026-09-18 13:00.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"})
+    n = len(svc(page))
+    save = page.locator(in_card("button.plan-btn.save"))
+    page.locator(in_card("input.plan-time-input")).fill("2026-09-18T12:00"); page.wait_for_timeout(300)
+    t.check(save.is_disabled() and page.locator(in_card(".plan-past")).count() == 1,
+            "a target time in the past locks the plan button and says why", page.locator(in_card(".plan-block")).inner_text()[:200])
+    page.locator(in_card("input.plan-time-input")).fill("2026-09-18T14:00"); page.wait_for_timeout(300)
+    t.check(not save.is_disabled() and page.locator(in_card(".plan-past")).count() == 0,
+            "a time ahead of now unlocks it again", "")
+    page.clock.set_fixed_time("2026-09-18T15:00:00+02:00")
+    save.click(); page.wait_for_timeout(400)
+    t.check(len(svc(page)) == n and page.locator(in_card(".plan-past")).count() == 1,
+            "a time that passed while the card showed it: the click sends nothing and the note appears",
+            json.dumps(svc(page)[n:]))
+    done(page)
+
     # plan delete needs an active plan → state override
     page = new_page(browser, 480, 1400)
     open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]}, set={"binary_sensor.evcc_openwb_plan_active": "on"})
@@ -2702,6 +2722,32 @@ def traffic(browser, port, t):
     for i in range(1, 9): page.mouse.move(box["x"] + box["width"] * (0.75 - i * 0.06), y); page.wait_for_timeout(60)
     page.mouse.up(); page.wait_for_timeout(1500)
     t.check(count("evcc_intg/plan_preview") == p0 + 2, "slider drag over 8 positions → exactly one more plan_preview call", str(count("evcc_intg/plan_preview")))
+    # A time typed segment by segment changes the input once per segment, and
+    # each change renders (the note on a time in the past): those renders ask
+    # for nothing, the debounce asks once, for the time the input ends on.
+    previews = lambda: [c for c in page.evaluate("window.__hass.wsCalls") if c["type"] == "evcc_intg/plan_preview"]
+    n0 = len(previews())
+    inp = page.locator(in_card("input.plan-time-input"))
+    for v in ["2030-01-04T07:00", "2030-01-05T07:00", "2030-01-05T08:00", "2030-01-05T08:30"]:
+        inp.fill(v); page.wait_for_timeout(80)
+    t.check(len(previews()) == n0, "a time typed in four steps → no call while the debounce waits", str(len(previews()) - n0))
+    page.wait_for_timeout(900)
+    want = page.evaluate("new Date('2030-01-05T08:30').toISOString()")
+    got = previews()
+    t.check(len(got) == n0 + 1 and got[-1].get("timestamp") == want,
+            "… then exactly one plan_preview, for the time the input ends on", json.dumps(got[n0:])[:300])
+    # A render while the debounce waits (a hass update) asks for nothing either.
+    inp.fill("2030-01-06T09:00"); page.wait_for_timeout(50)
+    page.evaluate("() => { const c = window.__card; c._lastRenderKey = null; c._render(); }")
+    t.check(len(previews()) == n0 + 1, "a render while the debounce waits → no call", str(len(previews()) - n0))
+    page.wait_for_timeout(900)
+    t.check(len(previews()) == n0 + 2, "… the debounce asks once", str(len(previews()) - n0))
+    # Once the debounce has run, the render primes again what the cache lacks:
+    # the pending mark is gone, not left standing.
+    page.evaluate("""() => { const c = window.__card;
+      for (const k of Object.keys(c._wsCache)) if (k.startsWith('plan:')) delete c._wsCache[k];
+      c._lastRenderKey = null; c._render(); }""")
+    t.check(len(previews()) == n0 + 3, "after the debounce a render primes a missing preview again", str(len(previews()) - n0))
     done(page)
 
 

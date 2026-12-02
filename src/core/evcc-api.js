@@ -198,12 +198,15 @@ export const evccApi = {
   // _requestPlanPreview). That keeps an idle plan card at zero backend calls,
   // as agreed with ha-evcc (marq24/ha-evcc#298): plan_preview is uncached
   // server-side, so the card must not generate background/idle traffic.
-  _wsPlanPreviewCached(opts) {
+  // `prime: false` reads the cache only: an input change whose debounced
+  // fetch is still pending asks for nothing here, or every render in between
+  // would ask for the value of that moment.
+  _wsPlanPreviewCached(opts, prime = true) {
     if (!this._hasCmd("plan_preview")) return null;
     const cacheKey = this._planPreviewKey(opts);
     const cached = this._wsCache[cacheKey];
     if (cached) return cached.result;
-    if (!this._wsInflight[cacheKey]) this._wsPlanPreview(opts);
+    if (prime && !this._wsInflight[cacheKey]) this._wsPlanPreview(opts);
     return null;
   },
 
@@ -225,6 +228,9 @@ export const evccApi = {
 
     clearTimeout(this._planPreviewDebounce[lpName]);
     this._planPreviewDebounce[lpName] = setTimeout(() => {
+      // Pending no more: from here the render path may prime again (it reads
+      // the cache only while this is set, see _renderPlanPreview).
+      delete this._planPreviewDebounce[lpName];
       // Convert datetime-local value to ISO 8601 with timezone offset
       const d = new Date(state.time);
       if (isNaN(d.getTime())) return;
