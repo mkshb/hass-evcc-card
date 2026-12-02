@@ -206,6 +206,17 @@ def in_card(sel):
     return f"evcc-card {sel}"
 
 
+def push_states(page, sets=None):
+    """An update from HA: the given states (entity id: state), the PV power one
+    up so there is always a change, then the render it starts, at once."""
+    page.evaluate("""(sets) => { const st = { ...window.__hass.states };
+        const id = 'sensor.evcc_pv_power'; st[id] = { ...st[id], state: String(Number(st[id].state) + 1) };
+        for (const [k, v] of Object.entries(sets)) st[k] = { ...st[k], state: v };
+        window.__hass.states = st; const c = window.__card; c.hass = { ...window.__hass, states: st };
+        c._lastRenderKey = null; c._render(); }""", sets or {})
+    page.wait_for_timeout(200)
+
+
 def render_smoke(browser, port, t):
     t.group("render - all modes, light + dark")
     for mode in MODES:
@@ -371,6 +382,18 @@ def min_version(browser, port, t):
     err = page.locator(in_card(".plan-error"))
     t.check(not svc and err.count() == 1 and not errors, "2026.6.3: a kWh plan writes nothing to a guessed loadpoint and says so",
             json.dumps(svc)[:200] or (err.inner_text() if err.count() else ""))
+    # The note is plan state: it stays through the renders HA starts and ends
+    # when the plan is changed or another vehicle comes.
+    push_states(page)
+    t.check(err.count() == 1, "the note stays through the next render", "gone")
+    page.locator(in_card("button.plan-soc-val")).click()
+    page.locator(in_card(".slider-edit-input")).fill("30"); page.locator(in_card("[data-edit-ok]")).click()
+    page.wait_for_timeout(300)
+    t.check(err.count() == 0, "a changed target ends the note", f"{err.count()} note(s)")
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(300)
+    t.check(err.count() == 1, "saved again, the note is back", f"{err.count()} note(s)")
+    push_states(page, {"select.evcc_openwb_vehicle_name": "db:18"})
+    t.check(err.count() == 0, "another vehicle at the loadpoint ends the note", f"{err.count()} note(s)")
     done(page)
 
     page = new_page(browser, 480, 900)
@@ -2523,6 +2546,30 @@ def contracts(browser, port, t):
     page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
     t.check(last() == exp("evcc_intg", "set_vehicle_plan", {"vehicle": "db:18", "soc": 80, "startdate": "2026-09-19 07:00:00", "config_entry_id": entry}),
             "set plan → evcc_intg.set_vehicle_plan {vehicle, soc, startdate}", json.dumps(last()))
+    # The badge a save sets holds while HA still reports no plan, through the
+    # renders in between, and at most 90 s; HA's own report ends it.
+    badge_text = lambda: page.locator(in_card(".plan-badge")).inner_text().strip()
+    held = lambda: page.evaluate("window.__card._planState.openwb.badge")
+    push_states(page)
+    t.check(badge_text() == "Geplant", "after a save the badge says Geplant until HA reports", badge_text())
+    page.evaluate("window.__card._planState.openwb.badge.ts -= 91000")
+    push_states(page)
+    t.check(badge_text() == "Kein Plan" and held() is None, "90 s on, HA's report names the badge again", f"{badge_text()} {held()}")
+    push_states(page, {"sensor.evcc_openwb_effective_plan_time": "2030-01-04T07:00:00+01:00"})
+    t.check(badge_text() == "Geplant" and held() is None, "a plan reported by HA reads Geplant", f"{badge_text()} {held()}")
+    # Saving a plan HA already reports holds no badge of its own: a plan that
+    # starts to charge reads so at once.
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
+    t.check(held() is None and badge_text() == "Geplant", "saved again, the badge stays HA's", f"{badge_text()} {held()}")
+    push_states(page, {"binary_sensor.evcc_openwb_plan_active": "on"})
+    t.check(badge_text() == "Lädt nach Plan", "saved again and the plan starts: Lädt nach Plan", badge_text())
+    # A delete holds Kein Plan while HA still reports the plan, and lets go
+    # when HA reports the change.
+    page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(400)
+    push_states(page)
+    t.check(badge_text() == "Kein Plan", "after a delete the badge says Kein Plan until HA reports", badge_text())
+    push_states(page, {"binary_sensor.evcc_openwb_plan_active": "off", "sensor.evcc_openwb_effective_plan_time": "unknown"})
+    t.check(badge_text() == "Kein Plan" and held() is None, "HA reports the delete: the badge is HA's again", f"{badge_text()} {held()}")
     done(page)
 
     # The browser in New York, HA in Berlin (the mock's time_zone): ha-evcc reads
@@ -5738,6 +5785,32 @@ def battery_mode(browser, port, t):
     t.check("no_plan:\n  - lp_2" in cfg and "stats_exclude_loadpoints:\n  - lp_2" in cfg and "loadpoints:\n  - lp_1\n  - lp_2" in cfg
             and "| `lp_2` |" in rep,
             "masked report: one mask per loadpoint, in the configuration and the table alike", cfg[:400])
+    done(page)
+    # Without a clipboard (HA over http) the report stays in a text field to
+    # copy by hand. Field and note keep through the renders that follow, the
+    # mask toggle builds the field anew, a copy that works removes it.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="debug")
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+        value: { writeText: () => Promise.reject(new Error('no clipboard')) } })""")
+    page.locator(in_card(".debug-copy-btn")).click(); page.wait_for_timeout(300)
+    push_states(page)
+    ta = page.locator(in_card("textarea.debug-fallback-ta"))
+    toast = page.locator(in_card(".debug-toast:not([hidden])"))
+    t.check(ta.count() == 1 and ta.input_value().startswith("<details>") and "openwb" in ta.input_value() and toast.count() == 1,
+            "no clipboard: the report field and the note stay through a render", f"{ta.count()} field(s), {toast.count()} note(s)")
+    page.locator(in_card(".debug-mask-toggle")).check(); page.wait_for_timeout(200)
+    t.check(ta.count() == 1 and ta.input_value().startswith("<details>") and "openwb" not in ta.input_value(),
+            "names masked: the field holds the masked report", ta.input_value()[:200] if ta.count() else "no field")
+    page.locator(in_card(".debug-mask-toggle")).uncheck(); page.wait_for_timeout(200)
+    t.check(ta.count() == 1 and "openwb" in ta.input_value(), "unmasked again: the field names the loadpoint", f"{ta.count()} field(s)")
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+        value: { writeText: () => Promise.resolve() } })""")
+    page.locator(in_card(".debug-copy-btn")).click(); page.wait_for_timeout(300)
+    t.check(ta.count() == 0 and page.locator(in_card(".debug-toast.ok:not([hidden])")).count() == 1,
+            "a copy that works removes the field and says so", f"{ta.count()} field(s)")
+    page.wait_for_timeout(3000)
+    t.check(toast.count() == 0, "the note goes after 3 s", f"{toast.count()} note(s)")
     done(page)
     page = new_page(browser, 480, 1600)
     open_card(page, port, mode="debug", drop=["sensor.evcc_battery_soc"])

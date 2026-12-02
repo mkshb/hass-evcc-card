@@ -245,8 +245,9 @@ export const debugView = {
               ${this._t("debugMaskNames")}
             </label>
           </div>
-          <div class="debug-toast" hidden></div>
+          <div class="debug-toast${this._debugCopy?.msg ? ` ${this._debugCopy.tone}` : ""}"${this._debugCopy?.msg ? "" : " hidden"}>${escHtml(this._debugCopy?.msg ?? "")}</div>
         </div>
+        ${this._debugCopy?.md ? `<textarea class="debug-fallback-ta" readonly>${escHtml(this._debugCopy.md)}</textarea>` : ""}
 ${this._renderDisabledSection()}
 
         <div class="debug-section">
@@ -497,14 +498,20 @@ ${this._renderDisabledSection()}
     const copyBtn = this._fresh(".debug-copy-btn")[0];
     if (copyBtn) {
       copyBtn.addEventListener("click", async () => {
-        const toast = this.shadowRoot.querySelector(".debug-toast");
-        const showToast = (msg, tone = "ok") => {
-          if (!toast) return;
-          toast.textContent = msg;
-          toast.className = `debug-toast ${tone}`;
-          toast.hidden = false;
+        // Note and fallback field are card state the template renders
+        // (morph.js leaves nothing the card wrote itself), so a render in
+        // between keeps them. Without a clipboard (HA over http) the report
+        // stays in a field to copy by hand until a copy works or the debug
+        // view is left; the mask toggle builds it anew.
+        const showToast = (msg, tone = "ok", md = this._debugCopy?.md ?? null) => {
+          this._debugCopy = { msg, tone, md };
           clearTimeout(this._debugToastTimer);
-          this._debugToastTimer = setTimeout(() => { toast.hidden = true; }, 3000);
+          this._debugToastTimer = setTimeout(() => {
+            if (this._debugCopy) this._debugCopy.msg = null;
+            // A card Lovelace has taken off the page renders on its return.
+            if (this.isConnected) this._render(); else this._lastRenderKey = null;
+          }, 3000);
+          this._lastRenderKey = null; this._render();
         };
         let md;
         try {
@@ -516,19 +523,12 @@ ${this._renderDisabledSection()}
         }
         try {
           await navigator.clipboard.writeText(md);
-          showToast(this._t("debugCopied"), "ok");
+          showToast(this._t("debugCopied"), "ok", null);
         } catch (e) {
-          showToast(this._t("debugCopyFailed"), "err");
-          const dbg = this.shadowRoot.querySelector(".debug");
-          if (dbg && !dbg.querySelector(".debug-fallback-ta")) {
-            const ta = document.createElement("textarea");
-            ta.className = "debug-fallback-ta";
-            ta.readOnly = true;
-            ta.value = md;
-            dbg.appendChild(ta);
-            ta.focus();
-            ta.select();
-          }
+          showToast(this._t("debugCopyFailed"), "err", md);
+          const ta = this.shadowRoot.querySelector(".debug-fallback-ta");
+          ta?.focus();
+          ta?.select();
         }
       });
     }
@@ -537,6 +537,10 @@ ${this._renderDisabledSection()}
     if (maskTog) {
       maskTog.addEventListener("change", () => {
         this._debugMask = maskTog.checked;
+        if (this._debugCopy?.md) {
+          try { this._debugCopy.md = this._buildDebugReport(this._debugMask === true); }
+          catch (e) { this._debugCopy.md = null; }
+        }
         this._lastRenderKey = null;
         this._render();
       });

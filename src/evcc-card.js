@@ -45,6 +45,7 @@ export class EvccCard extends HTMLElement {
     this._registryRead     = false;       // whether the registry could be read (needs an administrator)
     this._enabling      = {};     // entity id -> outcome of enabling it from the card (disabled-entities.js)
     this._debugReturn   = null;   // the config the warning triangle left for the debug view
+    this._debugCopy     = null;   // the copy note and the report field, see _attachDebugListeners
     this._renderTimer   = null;
     this._lastRenderKey = null;
     this._countdownInterval = null;
@@ -408,6 +409,7 @@ export class EvccCard extends HTMLElement {
     validateCardConfig(config);
     this._config = config || {};
     this._debugReturn = null;
+    this._debugCopy   = null;
     this._syncIntegrationInstance();
     // The stats mode opens on the most recent month when nothing is
     // configured; `none` only hides the footer, so the full view shows that

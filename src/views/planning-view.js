@@ -53,7 +53,7 @@ export const planningView = {
     const currentVehicleId = vehicleEntityId ? this._hass.states[vehicleEntityId]?.state : null;
     if (allOptions.includes(currentVehicleId)) {
       if (planState.vehicle && planState.vehicle !== currentVehicleId) {
-        Object.assign(planState, { soc: null, time: null, dirty: false });
+        Object.assign(planState, { soc: null, time: null, dirty: false, badge: null, error: null });
       }
       planState.vehicle = currentVehicleId;
     }
@@ -172,9 +172,20 @@ export const planningView = {
         </select>
       </div>` : "";
 
-    const planBadge = planActive
+    // The badge names what HA reports. A save or delete sets its own
+    // (`planState.badge`) while HA still reports the plan before it: it holds
+    // until HA reports anything else than it did then (`from`), and at most
+    // 90 s, should evcc not have taken the change. Plan state, so a render
+    // in between keeps it (morph.js leaves nothing the card wrote itself).
+    const haBadge = planActive ? "active"
+      : planTime && planTime !== "unknown" && planTime !== "unavailable" ? "planned" : "none";
+    const held = planState.badge;
+    if (held && (held.from !== haBadge || Date.now() - held.ts > 90000)) planState.badge = null;
+    planState.haBadge = haBadge;
+    const badge = planState.badge?.value ?? haBadge;
+    const planBadge = badge === "active"
       ? `<span class="plan-badge active">${this._t("chargingByPlan")}</span>`
-      : (planTime && planTime !== "unknown" && planTime !== "unavailable")
+      : badge === "planned"
         ? `<span class="plan-badge planned">${this._t("planned")}</span>`
         : `<span class="plan-badge">${this._t("noPlan")}</span>`;
 
@@ -226,8 +237,18 @@ export const planningView = {
             ? `<button class="plan-btn delete" data-lp="${escAttr(lpName)}">${this._t("deletePlan")}</button>`
             : ""}
         </div>
+        ${planState.error ? `<div class="plan-error">${escHtml(planState.error)}</div>` : ""}
       </div>
     `;
+  },
+
+  // The badge a save or delete holds while HA still reports the plan before
+  // it; none when HA already names it so.
+  _planBadgeHeld(lpName, value) {
+    const from = this._planState[lpName]?.haBadge;
+    if (from == null) return null;
+    if (value === "planned" ? from !== "none" : from === "none") return null;
+    return { value, from, ts: Date.now() };
   },
 
   // The vehicles of a loadpoint's vehicle select, named as evcc names them, for
@@ -670,7 +691,7 @@ export const planningView = {
         const lpName = input.dataset.lp;
         const energy = input.dataset.kind === "energy";
         const val    = parseInt(input.value, 10);
-        if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true });
+        if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true, error: null });
         const span = input.nextElementSibling;
         if (span) span.textContent = `${val} ${energy ? "kWh" : "%"}`;
       });
@@ -707,7 +728,7 @@ export const planningView = {
           unit:  energy ? "kWh" : "%",
           value: parseInt(input?.value, 10),
           onApply: (val) => {
-            if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true });
+            if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true, error: null });
             this._requestPlanPreview(lpName);
             // The panel closes right after this and renders what is pending:
             // the markup carries the value typed (see `settled` above).
@@ -720,7 +741,7 @@ export const planningView = {
     this._fresh("input.plan-time-input").forEach(input => {
       input.addEventListener("change", () => {
         const lpName = input.dataset.lp;
-        if (this._planState[lpName]) Object.assign(this._planState[lpName], { time: input.value, dirty: true });
+        if (this._planState[lpName]) Object.assign(this._planState[lpName], { time: input.value, dirty: true, error: null });
         // The debounce first, so the render below finds it pending and asks
         // for no preview of its own; the note and the locked button follow
         // the time at once.
@@ -735,10 +756,7 @@ export const planningView = {
         const eid    = sel.dataset.entity;
         const val    = sel.value;
         if (this._planState[lpName]) {
-          this._planState[lpName].vehicle = val;
-          this._planState[lpName].soc     = null;
-          this._planState[lpName].time    = null;
-          this._planState[lpName].dirty   = false;
+          Object.assign(this._planState[lpName], { vehicle: val, soc: null, time: null, dirty: false, badge: null, error: null });
         }
         if (eid && this._hass) {
           this._setSelectOption(eid, val);
@@ -758,25 +776,17 @@ export const planningView = {
         // The time can pass while the card shows it: checked again on the click.
         if (this._planTimePast(dtValue)) { this._lastRenderKey = null; this._render(); return; }
 
-        const showError = (msg) => {
-          const block = btn.closest(".plan-block");
-          if (!block) return;
-          let errEl = block.querySelector(".plan-error");
-          if (!errEl) {
-            errEl = document.createElement("div");
-            errEl.className = "plan-error";
-            block.querySelector(".plan-actions")?.after(errEl);
-          }
-          errEl.textContent = msg;
+        // Error and badge are plan state the template renders (see the badge
+        // in _renderPlanBlock); the error stands until the plan is changed,
+        // saved or deleted, or another vehicle comes. The answer can come
+        // after Lovelace took the card off the page: it renders on its return.
+        const show = (fields) => {
+          if (this._planState[lpName]) Object.assign(this._planState[lpName], fields);
+          this._lastRenderKey = null;
+          if (this.isConnected) this._render();
         };
-        const showSuccess = () => {
-          const block = btn.closest(".plan-block");
-          if (!block) return;
-          const errEl = block.querySelector(".plan-error");
-          if (errEl) errEl.remove();
-          const badge = block.querySelector(".plan-badge");
-          if (badge) { badge.textContent = this._t("planned"); badge.classList.remove("active"); badge.classList.add("planned"); }
-        };
+        const showError   = (msg) => show({ error: msg });
+        const showSuccess = () => show({ error: null, badge: this._planBadgeHeld(lpName, "planned") });
 
         const vehicleDbId = (state.vehicle && state.vehicle !== "null") ? state.vehicle : null;
         // The input runs on the browser's clock, ha-evcc reads the date on
@@ -813,10 +823,9 @@ export const planningView = {
         const planSt      = this._planState[lpName] || {};
         // A kWh plan lives on the loadpoint, a SoC plan on the vehicle.
         const vehicleDbId = planSt.kind !== "energy" && planSt.vehicle && planSt.vehicle !== "null" ? planSt.vehicle : null;
-        const block       = btn.closest(".plan-block");
+        // Rendered by the plan reset that follows.
         const resetBadge  = () => {
-          const badge = block?.querySelector(".plan-badge");
-          if (badge) { badge.textContent = this._t("noPlan"); badge.classList.remove("active", "planned"); }
+          if (this._planState[lpName]) Object.assign(this._planState[lpName], { error: null, badge: this._planBadgeHeld(lpName, "none") });
         };
         if (vehicleDbId) {
           this._deleteVehiclePlan(vehicleDbId)
