@@ -2593,6 +2593,30 @@ def contracts(browser, port, t):
     t.check(badge_text() == "Kein Plan" and held() is None, "HA reports the delete: the badge is HA's again", f"{badge_text()} {held()}")
     done(page)
 
+    # The 90 s end needs no render from HA: a card whose entities stand still
+    # drops the badge on its own. A badge saved later keeps its own time, and
+    # a card taken off the page meanwhile shows HA's report when it is back.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"})
+    page.evaluate("window.__card._planBadgeMs = 600")
+    page.locator(in_card("select.vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
+    page.locator(in_card("input.plan-time-input")).fill("2026-09-19T07:00"); page.wait_for_timeout(300)
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(100)
+    t.check(badge_text() == "Geplant", "a save holds Geplant", badge_text())
+    page.wait_for_timeout(800)
+    t.check(badge_text() == "Kein Plan" and held() is None, "the hold ends after its time on a card nothing renders", f"{badge_text()} {held()}")
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(350)
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
+    t.check(badge_text() == "Geplant", "the timer of an earlier save leaves a later badge alone", badge_text())
+    page.wait_for_timeout(400)
+    t.check(badge_text() == "Kein Plan", "the later badge ends on its own time", badge_text())
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(100)
+    page.evaluate("() => { const c = window.__card; window.__host = c.parentNode; window.__host.removeChild(c); }")
+    page.wait_for_timeout(800)
+    page.evaluate("() => window.__host.appendChild(window.__card)"); page.wait_for_timeout(400)
+    t.check(badge_text() == "Kein Plan" and held() is None, "the hold ended while the card was detached: mounted again, it reads Kein Plan", f"{badge_text()} {held()}")
+    done(page)
+
     # The browser in New York, HA in Berlin (the mock's time_zone): ha-evcc reads
     # startdate on HA's clock, so 07:00 picked in New York goes out as 13:00.
     ctx = browser.new_context(viewport={"width": 480, "height": 1600}, timezone_id="America/New_York", locale=LOCALE)
@@ -2638,6 +2662,26 @@ def contracts(browser, port, t):
     t.check(len(svc(page)) == n and page.locator(in_card(".plan-past")).count() == 1,
             "a time that passed while the card showed it: the click sends nothing and the note appears",
             json.dumps(svc(page)[n:]))
+    done(page)
+
+    # The time the card fills in (tomorrow 07:00) passes on a card left open
+    # overnight: the next render fills it anew instead of locking the button.
+    # A time typed stays, with the note.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"})
+    save = page.locator(in_card("button.plan-btn.save"))
+    tin = page.locator(in_card("input.plan-time-input"))
+    first = tin.input_value()
+    page.clock.set_fixed_time("2026-09-19T08:00:00+02:00")
+    push_states(page)
+    t.check(first == "2026-09-19T07:00" and tin.input_value() == "2026-09-20T07:00" and not save.is_disabled()
+            and page.locator(in_card(".plan-past")).count() == 0,
+            "a filled-in time that passed is filled anew: tomorrow 07:00, the button free", f"{first} -> {tin.input_value()}")
+    tin.fill("2026-09-19T09:00"); page.wait_for_timeout(300)
+    page.clock.set_fixed_time("2026-09-19T10:00:00+02:00")
+    push_states(page)
+    t.check(tin.input_value() == "2026-09-19T09:00" and save.is_disabled() and page.locator(in_card(".plan-past")).count() == 1,
+            "a typed time that passed stays, with the note and the button locked", tin.input_value())
     done(page)
 
     # plan delete needs a plan of the vehicle's own → state override

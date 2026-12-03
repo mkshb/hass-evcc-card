@@ -4,6 +4,10 @@ import { stateVal, isOn, unitStr } from "../utils/state.js";
 import { evccDate, fmtDuration, fmtNum, fmtPrice, priceScale, wallTimeIn } from "../utils/format.js";
 import { escHtml, escAttr } from "../utils/html.js";
 
+// How long the badge a save or delete sets holds at most, should evcc not
+// take the change (see the badge in _renderPlanBlock).
+const PLAN_BADGE_MS = 90000;
+
 // Charge plan block with preview chart, plan mode and repeating plans. Methods are mixed into EvccCard.prototype.
 export const planningView = {
   // Whether the loadpoint and compact modes draw the plan block: it needs the
@@ -19,8 +23,9 @@ export const planningView = {
     return force || !!ents.vehicle_soc || planActive;
   },
 
-  // `vehicleSelect: false` leaves out the vehicle select, for a card that is
-  // about one vehicle and must not put another one on the loadpoint.
+  // `vehicleSelect: false` leaves out the vehicle select: the vehicle mode is
+  // about one vehicle and must not put another one on the loadpoint, the
+  // loadpoint and compact modes pick the vehicle in the header.
   _renderPlanBlock(lpName, ents, force = false, { vehicleSelect = true } = {}) {
     const planActive = ents.plan_active ? isOn(this._hass, ents.plan_active) : false;
     const planTime   = ents.effective_plan_time
@@ -48,8 +53,10 @@ export const planningView = {
     const maxEnergy = this._planMaxEnergy(ents);
     const planState = this._planState[lpName];
     // Another vehicle at the loadpoint (picked in the header, the plan select
-    // or in evcc): its own targets, filled below in this same render, so the
-    // inputs and the preview asked for after it show the new vehicle at once.
+    // or in evcc): the inputs are filled anew below in this same render. A
+    // vehicle picked in the card is a written value HA has not reported yet,
+    // so up to then the attributes still are those of the vehicle before;
+    // the inputs follow once HA reports the new one (`src` below).
     const currentVehicleId = vehicleEntityId ? this._hass.states[vehicleEntityId]?.state : null;
     if (allOptions.includes(currentVehicleId)) {
       if (planState.vehicle && planState.vehicle !== currentVehicleId) {
@@ -59,10 +66,11 @@ export const planningView = {
     }
     if (planState.kind !== kind) { planState.kind = kind; planState.energy = null; }
     // The inputs follow what HA reports until the user changes one (`dirty`).
-    // A save or delete makes them follow again; HA may report the new plan
-    // up to a minute later (ha-evcc polls evcc), and up to then the values typed
-    // stay. `src` is what HA reported at the last render, so only a change
-    // after that point fills the inputs anew.
+    // A save makes them follow again; HA may report the new plan up to a
+    // minute later (ha-evcc polls evcc), and up to then the values typed stay.
+    // A delete fills them anew at once (the plan reset). `src` is what HA
+    // reported at the last render, so only a change after that point fills
+    // the inputs anew.
     const src = [planTime, planSoc, ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : "",
       vehicleEntityId ? stateVal(this._hass, vehicleEntityId) : "", vehicleAttr?.limitSoc ?? "",
       ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : ""].join("|");
@@ -87,6 +95,12 @@ export const planningView = {
         : vehicleLimitSoc ?? (entityLimitSoc > 0 ? entityLimitSoc : 80);
     }
 
+    // A time the card filled in passes while nobody looks (tomorrow 07:00 is
+    // this morning on the next day): it is filled anew, rather than lock the
+    // plan button with a note about a time nobody picked. A time typed stays.
+    if (planState.time != null && planState.time === planState.timeFilled && this._planTimePast(planState.time)) {
+      planState.time = null;
+    }
     if (this._planState[lpName].time == null) {
       let initDt = "";
       if (planTime && planTime !== "unknown" && planTime !== "unavailable") {
@@ -104,6 +118,7 @@ export const planningView = {
         initDt = new Date(tomorrow - offset).toISOString().slice(0, 16);
       }
       this._planState[lpName].time = initDt;
+      this._planState[lpName].timeFilled = initDt;
     }
 
     const defaultSoc     = this._planState[lpName].soc;
@@ -177,14 +192,15 @@ export const planningView = {
     // until HA reports anything else on the plan than it did then (`from`:
     // active, plan time, the plan of the vehicle's own, the kWh target; a
     // delete can leave a repeating plan, which keeps the badge at planned),
-    // and at most 90 s, should evcc not have taken the change. Plan state, so
-    // a render in between keeps it (morph.js leaves nothing the card wrote).
+    // and at most 90 s, should evcc not have taken the change (a timer ends it
+    // on a card that does not render, _planBadgeHeld). Plan state, so a render
+    // in between keeps it (morph.js leaves nothing the card wrote).
     const haBadge = planActive ? "active"
       : planTime && planTime !== "unknown" && planTime !== "unavailable" ? "planned" : "none";
     const haPlan = [planActive, planTime, ents.vehicle_plans_time ? stateVal(this._hass, ents.vehicle_plans_time) : "",
       ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : ""].join("|");
     const held = planState.badge;
-    if (held && (held.from !== haPlan || Date.now() - held.ts > 90000)) planState.badge = null;
+    if (held && (held.from !== haPlan || Date.now() - held.ts >= (this._planBadgeMs ?? PLAN_BADGE_MS))) planState.badge = null;
     Object.assign(planState, { haBadge, haPlan });
     const badge = planState.badge?.value ?? haBadge;
     const planBadge = badge === "active"
@@ -247,12 +263,23 @@ export const planningView = {
   },
 
   // The badge a save or delete holds while HA still reports the plan before
-  // it; none when HA already names it so.
+  // it; none when HA already names it so. Its end after PLAN_BADGE_MS is read
+  // in a render, and a card whose entities do not move renders nothing, so
+  // the end asks for a render of its own while the badge is still this one
+  // (as _expect does). A detached card renders when it is mounted again.
   _planBadgeHeld(lpName, value) {
     const { haBadge, haPlan } = this._planState[lpName] ?? {};
     if (haBadge == null) return null;
     if (value === "planned" ? haBadge !== "none" : haBadge === "none") return null;
-    return { value, from: haPlan, ts: Date.now() };
+    const held = { value, from: haPlan, ts: Date.now() };
+    setTimeout(() => {
+      const st = this._planState[lpName];
+      if (st?.badge !== held) return;
+      st.badge = null;
+      this._lastRenderKey = null;
+      if (this.isConnected && this._hass) this._render();
+    }, this._planBadgeMs ?? PLAN_BADGE_MS);
+    return held;
   },
 
   // The vehicles of a loadpoint's vehicle select, named as evcc names them, for
@@ -799,8 +826,9 @@ export const planningView = {
         if (this._planTimePast(dtValue)) { this._lastRenderKey = null; this._render(); return; }
 
         // Error and badge are plan state the template renders (see the badge
-        // in _renderPlanBlock); the error stands until the plan is changed,
-        // saved or deleted, or another vehicle comes. The answer can come
+        // in _renderPlanBlock); the error stands until the time or the target
+        // changes, the plan is saved or deleted here, or another vehicle
+        // comes. A change made in evcc does not end it. The answer can come
         // after Lovelace took the card off the page: it renders on its return.
         const show = (fields) => {
           if (this._planState[lpName]) Object.assign(this._planState[lpName], fields);
