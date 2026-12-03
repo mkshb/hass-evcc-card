@@ -2,7 +2,7 @@
 // because the card renders before discovery has filled in every id.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { stateVal, attr, unitStr, displayUnit, isOn } from "../../src/utils/state.js";
+import { stateVal, attr, unitStr, displayUnit, isOn, numVal } from "../../src/utils/state.js";
 
 const hass = {
   states: {
@@ -49,4 +49,14 @@ test("isOn accepts on and the string true, everything else is off", () => {
   assert.equal(isOn(hass, "switch.off"), false);
   assert.equal(isOn(hass, "sensor.unavailable"), false);
   assert.equal(isOn(hass, "switch.does_not_exist"), false);
+});
+
+test("numVal: a number, or null while there is none", () => {
+  const h = { states: { "sensor.a": { state: "72.5" }, "sensor.b": { state: "unavailable" }, "sensor.c": { state: "unknown" }, "sensor.d": { state: "0" } } };
+  assert.equal(numVal(h, "sensor.a"), 72.5);
+  assert.equal(numVal(h, "sensor.d"), 0, "a real 0 stays 0");
+  assert.equal(numVal(h, "sensor.b"), null);
+  assert.equal(numVal(h, "sensor.c"), null);
+  assert.equal(numVal(h, "sensor.missing"), null);
+  assert.equal(numVal(h, null), null);
 });

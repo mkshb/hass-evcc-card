@@ -1,4 +1,4 @@
-import { stateVal, attr, isOn, isLive } from "../utils/state.js";
+import { stateVal, attr, isOn, isLive, numVal } from "../utils/state.js";
 import { escHtml, escAttr } from "../utils/html.js";
 import { evccDate, fmtPrice } from "../utils/format.js";
 import { AXIS_FONT } from "../components/chart-px.js";
@@ -156,13 +156,16 @@ export const batteryView = {
   },
 
   _renderBattStatus(site, forecast) {
-    const soc     = parseFloat(stateVal(this._hass, site.battery_soc)) || 0;
+    // While HA has no charge level (evcc not reached) the status says so with
+    // a dash instead of an empty battery at 0 %.
+    const socRaw  = numVal(this._hass, site.battery_soc);
+    const soc     = socRaw ?? 0;
     const power   = site.battery_power ? parseFloat(stateVal(this._hass, site.battery_power)) : NaN;
     const cap     = site.battery_capacity ? parseFloat(stateVal(this._hass, site.battery_capacity)) : NaN;
     const devices = this._battDevices(site);
-    const color   = this._battSocColor(soc);
+    const color   = socRaw === null ? "var(--secondary-text-color)" : this._battSocColor(soc);
 
-    const energy = cap > 0
+    const energy = cap > 0 && socRaw !== null
       ? `<div class="batt-stat"${moreInfo(site.battery_capacity)}><span class="batt-stat-label">${this._t("battEnergy")}</span><span class="batt-stat-val">${this._t("battOfTotal", { val: this._battNum(soc / 100 * cap), total: `${this._battNum(cap)} kWh` })}</span></div>`
       : "";
     const powerHtml = !isNaN(power)
@@ -187,7 +190,7 @@ export const batteryView = {
       <div class="batt-status">
         <div class="batt-status-main">
           <span class="batt-status-icon" style="color:${color}"${moreInfo(site.battery_soc)}>${icon(MDI.battery, 32, color)}</span>
-          <span class="batt-status-soc" style="color:${color}"${moreInfo(site.battery_soc)}>${Math.round(soc)} %</span>
+          <span class="batt-status-soc" style="color:${color}"${moreInfo(site.battery_soc)}>${socRaw === null ? "–" : `${Math.round(soc)} %`}</span>
           <div class="batt-status-stats">${energy}${powerHtml}</div>
         </div>
         <div class="batt-soc-bar"><span style="width:${Math.min(soc, 100)}%;background:${color}"></span></div>
@@ -262,9 +265,21 @@ export const batteryView = {
   // there is one (evcc before 0.317 does not compute again on its own, a later
   // one starts a second run that only repeats its own), and the forecast is
   // asked for again; an answer that has not changed draws nothing (_wsFetch).
+  // The optimizer switched on, in the battery and the optimizer mode alike,
+  // computes its first plan the same way, instead of the card serving the
+  // answer from when it was off until the next refresh.
   _battForecastWritten(entityId, call) {
     const site = this._cachedEntities?.site;
-    if (this._config.mode !== "battery" || !site || !this._hasCmd("optimizer")) return;
+    if (!site || !this._hasCmd("optimizer")) return;
+    if (entityId === site.optimizer && this._expected[entityId]?.value === "on"
+        && (this._config.mode === "battery" || this._config.mode === "optimizer")) {
+      Promise.resolve(call).then(() => {
+        if (isLive(this._hass, site.optimize)) this._battOptimize(site.optimize);
+        else this._battForecastRecheck();
+      }, () => {});
+      return;
+    }
+    if (this._config.mode !== "battery") return;
     if (entityId !== site.battery_grid_charge_limit && entityId !== site.battery_grid_discharge) return;
     Promise.resolve(call).then(() => {
       if (this._battForecast() && isLive(this._hass, site.optimize)) this._battOptimize(site.optimize);
@@ -343,7 +358,8 @@ export const batteryView = {
   // The SoC history from the HA recorder, cached per window (by its start
   // hour, so a window that moves with the clock or with the forecast fetches
   // anew). Past windows don't change; the one reaching "now" is refetched
-  // every five minutes.
+  // every five minutes. When that one moves on at the full hour, the hour
+  // before stands in while the new one loads, so the chart does not blink.
   // `convert` turns the recorder's states ({ t, s }) into what is cached; the
   // default makes the SoC curve of them.
   _battHistory(entityId, start, end, convert = null) {
@@ -378,7 +394,9 @@ export const batteryView = {
         this._render();
       });
     }
-    return cached ? cached.points : null;
+    if (cached) return cached.points;
+    const live = end >= Date.now() - HOUR;
+    return (live && this._battHistCache[`${entityId}|${Math.floor(start / HOUR) - 1}`]?.points) || null;
   },
 
   // Time-weighted means per `step`: each state holds until the next one. A
@@ -931,18 +949,25 @@ export const batteryView = {
           stroke-width="1" stroke-dasharray="4 3" vector-effect="non-scaling-stroke" opacity="0.6" pointer-events="none"/>` : "";
 
     const title = this._t(kind === "feedin" ? "battFeedInRate" : isCo2 ? "battCo2Rate" : "battGridRate");
+    // A chart of another rate or limit, or one that stops being the selector,
+    // is a new element for the morph (data-key): the picked column of the
+    // legend (data-morph-keep) and the tab stop and button roles the morph
+    // leaves on an element stay with the chart they belong to.
     return {
       hours: activeMs / HOUR,
       html: `
-      <div class="batt-slots${pick ? " pick" : ""}"${pick ? ` data-pick-id="${pick.id}" data-pick-dir="${pick.dir}" tabindex="0" aria-label="${escAttr(title)}"` : ""}>
+      <div class="batt-slots${pick ? " pick" : ""}" data-key="batt-slots:${kind}:${pick ? escAttr(pick.id) : "-"}"${pick ? ` data-pick-id="${pick.id}" data-pick-dir="${pick.dir}" tabindex="0" aria-label="${escAttr(title)}"` : ""}>
         <svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" class="batt-slots-svg">${line}${bars}</svg>
         <div class="batt-slots-legend"><span>${escHtml(title)}</span>${pick ? `<span class="batt-slots-pick" data-morph-keep></span>` : ""}<span>${escHtml(range)}</span></div>
       </div>`,
     };
   },
 
-  // The value a limit starts with when it is switched on: the tariff right
-  // now, so nothing happens until the price moves; within the entity's range.
+  // The value a limit starts with when it is switched on: one step clear of the
+  // tariff right now, so nothing happens until the price moves; within the
+  // entity's range. evcc charges from the grid while the rate is at or below
+  // the limit and discharges while the feed-in rate is at or above it
+  // (site_battery.go), so a limit on the rate itself would act at once.
   _battLimitStart(limitId, kind) {
     const now   = Date.now();
     const rate  = this._wsForecast(kind)?.data?.rates?.find(r =>
@@ -954,7 +979,11 @@ export const batteryView = {
     const max  = attr(this._hass, limitId, "max") ?? 1;
     const step = attr(this._hass, limitId, "step") ?? 0.005;
     if (isNaN(v)) v = Math.max(min, 0);
-    v = Math.min(max, Math.max(min, Math.round(v / step) * step));
+    else {
+      const n = v / step;
+      v = (kind === "feedin" ? Math.floor(n + 1e-9) + 1 : Math.ceil(n - 1e-9) - 1) * step;
+    }
+    v = Math.min(max, Math.max(min, v));
     return Number(v.toFixed(6));
   },
 

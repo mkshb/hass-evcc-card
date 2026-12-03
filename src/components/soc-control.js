@@ -115,9 +115,9 @@ export const socControl = {
             const active     = !isNaN(scTariff) && scTariff <= parseFloat(stateVal(this._hass, ents.smart_cost_limit) || 0);
             const clearId    = this._limitClear(ents.smart_cost_limit);
             return `<div class="smart-cost-section" data-lp-smart-cost-section="${escAttr(lpName)}">` +
-              this._sliderRow(ents.smart_cost_limit, label) +
+              this._sliderRow(ents.smart_cost_limit, label, null, false, this._t("battNoLimit")) +
               (active ? `<div class="smart-active-hint">⚡ ${this._t("smartCostActive")}</div>` : "") +
-              `<div class="smart-cost-clear-row"><button class="smart-cost-clear-btn" data-entity="${clearId}">✕ ${this._t("smartCostClear")}</button></div>` +
+              `<div class="smart-cost-clear-row"><button class="smart-cost-clear-btn" data-entity="${clearId}" data-limit="${ents.smart_cost_limit}">✕ ${this._t("smartCostClear")}</button></div>` +
               `</div>`;
           })() : "",
           hasFeedIn ? (() => {
@@ -131,9 +131,9 @@ export const socControl = {
               : false;
             const clearId = this._limitClear(ents.smart_feed_in_priority_limit);
             return `<div class="smart-cost-section" data-lp-feed-in-section="${escAttr(lpName)}">` +
-              this._sliderRow(ents.smart_feed_in_priority_limit, this._t("feedInPriorityLimit")) +
+              this._sliderRow(ents.smart_feed_in_priority_limit, this._t("feedInPriorityLimit"), null, false, this._t("battNoLimit")) +
               (active ? `<div class="smart-active-hint">⚡ ${this._t("feedInPriorityActive")}</div>` : "") +
-              `<div class="smart-cost-clear-row"><button class="smart-cost-clear-btn" data-entity="${clearId}">✕ ${this._t("smartCostClear")}</button></div>` +
+              `<div class="smart-cost-clear-row"><button class="smart-cost-clear-btn" data-entity="${clearId}" data-limit="${ents.smart_feed_in_priority_limit}">✕ ${this._t("smartCostClear")}</button></div>` +
               `</div>`;
           })() : "",
           ].filter(Boolean).join(`<hr class="settings-divider">`)}
@@ -187,8 +187,9 @@ export const socControl = {
 
   // `locked` draws the slider and its value unusable, for a setting evcc does
   // not take right now (the solar share while a power threshold is set).
-  // `unsetLabel`: shown instead of a number while the entity has none (an evcc
-  // limit that is not set reads "unknown"; the slider then sits at 0).
+  // `unsetLabel`: shown instead of a number while the limit is not set (ha-evcc
+  // reports that as "unknown"; the slider then sits at 0). Unavailable (evcc
+  // not reached) says nothing about the limit: a dash then.
   _sliderRow(entityId, label, zeroLabel = null, locked = false, unsetLabel = null) {
     const domain  = entityId.split(".")[0];
     const _v      = parseFloat(stateVal(this._hass, entityId));
@@ -233,7 +234,7 @@ export const socControl = {
                  data-entity="${entityId}"
                  data-domain="${domain}"${locked ? " disabled" : ""} />
           <button type="button" class="slider-val" data-slider-edit${locked ? " disabled" : ""}
-                  title="${this._t("sliderEditHint")}">${unsetLabel && isNaN(_v) ? unsetLabel : zeroLabel && val === 0 ? zeroLabel : escHtml(this._sliderText(entityId, val, step, unit))}</button>
+                  title="${this._t("sliderEditHint")}">${unsetLabel && isNaN(_v) ? (stateVal(this._hass, entityId) === "unknown" ? unsetLabel : "–") : zeroLabel && val === 0 ? zeroLabel : escHtml(this._sliderText(entityId, val, step, unit))}</button>
         </div>
       </div>`;
   },
@@ -542,9 +543,13 @@ export const socControl = {
       });
     });
 
+    // An unset limit reads "unknown" (shown as "none"): noted at once, so the
+    // slider does not keep the old value until HA reports it.
     this._fresh("button.smart-cost-clear-btn").forEach(btn => {
       btn.addEventListener("click", () => {
-        this._pressButton(btn.dataset.entity);
+        if (btn.dataset.limit) this._clearLimit(btn.dataset.entity, btn.dataset.limit);
+        else this._pressButton(btn.dataset.entity);
+        this._render();
       });
     });
 

@@ -1,4 +1,4 @@
-import { stateVal, attr, unitStr } from "../utils/state.js";
+import { stateVal, attr, unitStr, numVal } from "../utils/state.js";
 import { escHtml } from "../utils/html.js";
 
 // Grid mode. Methods are mixed into EvccCard.prototype.
@@ -70,14 +70,14 @@ export const gridView = {
     const lpChips = Object.entries(loadpoints).map(([lpName, ents]) => {
       const lpPow = kw(ents.charge_power);
       const unit  = ents.vehicle_soc ? unitStr(this._hass, ents.vehicle_soc) : "";
-      const soc   = ents.vehicle_soc
-        ? `${Math.round(parseFloat(stateVal(this._hass, ents.vehicle_soc)) || 0)} ${unit}`
-        : "";
-      const lpTitle = this._hass?.states[ents.mode]?.attributes?.loadpoint_title ?? lpName;
+      const socV  = numVal(this._hass, ents.vehicle_soc);
+      const soc   = socV !== null ? `${Math.round(socV)} ${unit}` : "";
+      const lpTitle = this._loadpointTitle(lpName, ents);
       return chip("var(--evcc-blue)", lpTitle, soc ? `${fmtKw(lpPow)} · ${soc}` : fmtKw(lpPow), ents.charge_power, lpPow);
     }).join("");
 
-    const aggBattSoc = site.battery_soc ? Math.round(parseFloat(stateVal(this._hass, site.battery_soc)) || 0) : null;
+    const aggRaw     = numVal(this._hass, site.battery_soc);
+    const aggBattSoc = aggRaw !== null ? Math.round(aggRaw) : null;
     const battOut = battChargePow > ON;
     const battPowAbs = battOut ? battChargePow : battDischPow;
     const battChips = !site.battery_power ? [] : battSources.length > 1
@@ -85,7 +85,8 @@ export const gridView = {
           const raw  = kw(site[s.key]);
           const p    = Math.abs(raw);
           const dir  = p <= ON ? this._t("battIdle") : this._t(raw > 0 ? "battDischarging" : "battCharging", { power: fmtKw(p) });
-          const bSoc = site[s.socKey] ? Math.round(parseFloat(stateVal(this._hass, site[s.socKey])) || 0) : null;
+          const bRaw = numVal(this._hass, site[s.socKey]);
+          const bSoc = bRaw !== null ? Math.round(bRaw) : null;
           return chip("var(--evcc-orange)", s.label, bSoc !== null ? `${dir} · ${bSoc} %` : dir, site[s.key], p);
         })
       : [chip("var(--evcc-orange)", this._t(battOut ? "battCharge" : battDischPow > ON ? "battDischarge" : "battery"),

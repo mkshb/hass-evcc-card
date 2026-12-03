@@ -1,9 +1,23 @@
 import { EVCC_CARD_VERSION, FEATURES, HA_EVCC_MIN_VERSION, MODE_REQUIRED } from "../core/constants.js";
-import { discoverEntities, disabledCardEntities } from "../core/entity-discovery.js";
+import { discoverEntities, discoverVehicles, disabledCardEntities, installedPrefixes } from "../core/entity-discovery.js";
 import { escHtml } from "../utils/html.js";
+
+// Config keys that hold loadpoint or vehicle names, masked in the debug report.
+const LP_NAME_KEYS      = ["loadpoint", "loadpoints", "no_plan", "no_pv", "stats_exclude_loadpoints"];
+const VEHICLE_NAME_KEYS = ["vehicle", "vehicles", "repeating_plan_vehicles"];
 
 // Debug mode: expected entities, config dump, debug report. Methods are mixed into EvccCard.prototype.
 export const debugView = {
+  // The entities under the card's prefix, without those of a second
+  // installation under a longer one ("evcc_demo_" next to "evcc_").
+  _evccEntityCount(prefix) {
+    const foreign = installedPrefixes(this._hass).filter(p => p.length > prefix.length && p.startsWith(prefix));
+    return Object.keys(this._hass?.states || {}).filter(id => {
+      const slug = id.split(".")[1];
+      return slug?.startsWith(prefix) && !foreign.some(p => slug.startsWith(p));
+    }).length;
+  },
+
   _expectedLpSuffixes() {
     if (!this._cachedLpSuffixes) {
       this._cachedLpSuffixes = Array.from(new Set(FEATURES.filter(f => f.lp).map(f => f.suffix)));
@@ -98,16 +112,41 @@ export const debugView = {
     }));
   },
 
+  // The masks of the debug report, one per name for the config and the
+  // tables alike: loadpoints as lp_N in the order discovery finds them,
+  // vehicles as vehicle_N (compared without case, as the card does). A name
+  // the installation does not have gets the next number.
+  _debugMasks() {
+    const prefix = this._getPrefix();
+    const lps      = this._hass ? Object.keys(discoverEntities(this._hass, prefix).loadpoints) : [];
+    const vehicles = this._hass ? Object.keys(discoverVehicles(this._hass, prefix)) : [];
+    const masker = (names, tag, fold) => {
+      const map = new Map(names.map((n, i) => [fold(n), `${tag}_${i + 1}`]));
+      return n => {
+        const k = fold(String(n));
+        if (!map.has(k)) map.set(k, `${tag}_${map.size + 1}`);
+        return map.get(k);
+      };
+    };
+    return { lp: masker(lps, "lp", n => n), vehicle: masker(vehicles, "vehicle", n => n.toLowerCase()) };
+  },
+
   _formatConfigYaml(cfg, maskNames = false) {
     if (!cfg || typeof cfg !== "object") return String(cfg ?? "—");
     const out = ["type: custom:evcc-card"];
-    const lpMaskCount = { i: 0 };
+    const masks = maskNames ? this._debugMasks() : null;
+    // Names, and what can carry one: the entity ids of the vehicle's own
+    // integration and the picture addresses (a domain, a file name).
+    const names  = (val, mask) => Array.isArray(val) ? val.map(mask) : typeof val === "string" ? mask(val) : val;
+    const entity = v => typeof v === "string" && v.includes(".") ? `${v.slice(0, v.indexOf("."))}.***` : v;
     const maskValue = (key, val) => {
       if (!maskNames) return val;
       if (key === "title") return "***";
-      if (key === "loadpoint" || key === "loadpoints" || key === "no_plan" || key === "no_pv" || key === "repeating_plan_vehicles") {
-        if (Array.isArray(val)) return val.map(() => `lp_${++lpMaskCount.i}`);
-        if (typeof val === "string") return `lp_${++lpMaskCount.i}`;
+      if (LP_NAME_KEYS.includes(key))      return names(val, masks.lp);
+      if (VEHICLE_NAME_KEYS.includes(key)) return names(val, masks.vehicle);
+      if (key.startsWith("vehicle_image") && typeof val === "string") return "***";
+      if (key === "vehicle_entities" && val && typeof val === "object") {
+        return Object.fromEntries(Object.entries(val).map(([role, v]) => [role, Array.isArray(v) ? v.map(entity) : entity(v)]));
       }
       return val;
     };
@@ -134,8 +173,7 @@ export const debugView = {
       || (this._hass?.language ?? "en")).split("-")[0].toLowerCase();
     const cfgLang   = this._config.language || null;
     const ua        = (typeof navigator !== "undefined" ? navigator.userAgent : "—");
-    const evccCount = Object.keys(this._hass?.states || {})
-      .filter(id => id.split(".")[1]?.startsWith(prefix)).length;
+    const evccCount = this._evccEntityCount(prefix);
 
     const allLp   = this._expectedLpSuffixes();
     const allSite = this._expectedSiteSuffixes();
@@ -207,8 +245,9 @@ export const debugView = {
               ${this._t("debugMaskNames")}
             </label>
           </div>
-          <div class="debug-toast" hidden></div>
+          <div class="debug-toast${this._debugCopy?.msg ? ` ${this._debugCopy.tone}` : ""}"${this._debugCopy?.msg ? "" : " hidden"}>${escHtml(this._debugCopy?.msg ?? "")}</div>
         </div>
+        ${this._debugCopy?.md ? `<textarea class="debug-fallback-ta" readonly>${escHtml(this._debugCopy.md)}</textarea>` : ""}
 ${this._renderDisabledSection()}
 
         <div class="debug-section">
@@ -322,8 +361,7 @@ ${this._renderDisabledSection()}
       || (this._hass?.language ?? "en")).split("-")[0].toLowerCase();
     const cfgLang   = this._config.language || null;
     const ua        = (typeof navigator !== "undefined" ? navigator.userAgent : "—").slice(0, 300);
-    const evccCount = Object.keys(this._hass?.states || {})
-      .filter(id => id.split(".")[1]?.startsWith(prefix)).length;
+    const evccCount = this._evccEntityCount(prefix);
 
     const { loadpoints, site, meters } = discoverEntities(this._hass, prefix);
 
@@ -334,9 +372,9 @@ ${this._renderDisabledSection()}
 
     const lpNames    = Object.keys(loadpoints);
     const meterNames = Object.keys(meters);
-    const lpMask    = Object.fromEntries(lpNames.map((n, i)    => [n, `lp_${i+1}`]));
     const meterMask = Object.fromEntries(meterNames.map((n, i) => [n, `meter_${i+1}`]));
-    const dispLp    = n => maskNames ? lpMask[n]    : n;
+    const masks     = this._debugMasks();
+    const dispLp    = n => maskNames ? masks.lp(n) : n;
     const dispMeter = n => maskNames ? meterMask[n] : n;
 
     const expectedSite = this._filterIndexedExpected(allSite, site);
@@ -460,14 +498,20 @@ ${this._renderDisabledSection()}
     const copyBtn = this._fresh(".debug-copy-btn")[0];
     if (copyBtn) {
       copyBtn.addEventListener("click", async () => {
-        const toast = this.shadowRoot.querySelector(".debug-toast");
-        const showToast = (msg, tone = "ok") => {
-          if (!toast) return;
-          toast.textContent = msg;
-          toast.className = `debug-toast ${tone}`;
-          toast.hidden = false;
+        // Note and fallback field are card state the template renders
+        // (morph.js leaves nothing the card wrote itself), so a render in
+        // between keeps them. Without a clipboard (HA over http) the report
+        // stays in a field to copy by hand until a copy works or the debug
+        // view is left; the mask toggle builds it anew.
+        const showToast = (msg, tone = "ok", md = this._debugCopy?.md ?? null) => {
+          this._debugCopy = { msg, tone, md };
           clearTimeout(this._debugToastTimer);
-          this._debugToastTimer = setTimeout(() => { toast.hidden = true; }, 3000);
+          this._debugToastTimer = setTimeout(() => {
+            if (this._debugCopy) this._debugCopy.msg = null;
+            // A card Lovelace has taken off the page renders on its return.
+            if (this.isConnected) this._render(); else this._lastRenderKey = null;
+          }, 3000);
+          this._lastRenderKey = null; this._render();
         };
         let md;
         try {
@@ -479,19 +523,12 @@ ${this._renderDisabledSection()}
         }
         try {
           await navigator.clipboard.writeText(md);
-          showToast(this._t("debugCopied"), "ok");
+          showToast(this._t("debugCopied"), "ok", null);
         } catch (e) {
-          showToast(this._t("debugCopyFailed"), "err");
-          const dbg = this.shadowRoot.querySelector(".debug");
-          if (dbg && !dbg.querySelector(".debug-fallback-ta")) {
-            const ta = document.createElement("textarea");
-            ta.className = "debug-fallback-ta";
-            ta.readOnly = true;
-            ta.value = md;
-            dbg.appendChild(ta);
-            ta.focus();
-            ta.select();
-          }
+          showToast(this._t("debugCopyFailed"), "err", md);
+          const ta = this.shadowRoot.querySelector(".debug-fallback-ta");
+          ta?.focus();
+          ta?.select();
         }
       });
     }
@@ -500,6 +537,10 @@ ${this._renderDisabledSection()}
     if (maskTog) {
       maskTog.addEventListener("change", () => {
         this._debugMask = maskTog.checked;
+        if (this._debugCopy?.md) {
+          try { this._debugCopy.md = this._buildDebugReport(this._debugMask === true); }
+          catch (e) { this._debugCopy.md = null; }
+        }
         this._lastRenderKey = null;
         this._render();
       });

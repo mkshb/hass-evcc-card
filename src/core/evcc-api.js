@@ -22,22 +22,31 @@ export const evccApi = {
     return !this._caps?.commands?.length || versionBelow(this._caps.version, HA_EVCC_MIN_VERSION);
   },
 
-  // Probe capabilities once. Older ha-evcc versions lack the command and the
-  // callWS rejects — we then mark the feature set empty so the UI degrades.
-  _loadCapabilities() {
-    if (this._capsLoaded || this._capsLoading || !this._hass) return this._capsLoading;
+  // Probe capabilities, once per entry and again while the loadpoint list is
+  // missing (`force` asks although an answer is held, see _scheduleCapsRetry).
+  // Older ha-evcc versions lack the command and the callWS rejects: a first
+  // probe then marks the feature set empty so the UI degrades.
+  _loadCapabilities(force = false) {
+    if ((this._capsLoaded && !force) || this._capsLoading || !this._hass) return this._capsLoading;
     // A prefix change swaps the entry while this is in flight; the answer for
     // the old entry is then dropped and the new one's probe is already running.
     const entryId = this._entryId;
     const stale   = () => entryId !== this._entryId;
+    // ha-evcc takes `entry_id` as an optional string: null would fail its
+    // schema, and the card would take ha-evcc for too old.
     this._capsLoading = this._hass
-      .callWS({ type: "evcc_intg/capabilities", entry_id: entryId })
+      .callWS({ type: "evcc_intg/capabilities", ...(entryId ? { entry_id: entryId } : {}) })
       .then(res => {
         if (stale()) return;
         this._caps = {
           version:  res?.version ?? null,
           commands: Array.isArray(res?.commands) ? res.commands : [],
         };
+        // ha-evcc answers before its entry is set up (evcc not reached yet,
+        // or still starting) but without the loadpoint list then. An ha-evcc
+        // that has the list at all (HA_EVCC_MIN_VERSION) is asked again.
+        this._capsIncomplete = !!entryId && !Array.isArray(res?.loadpoints)
+          && !versionBelow(this._caps.version, HA_EVCC_MIN_VERSION);
         // Build the loadpoint slug -> evcc API index map (ha-evcc 2026.6.x+),
         // so the plan preview targets the right loadpoint without guessing.
         // The same list carries evcc's title of each loadpoint, the name the
@@ -51,6 +60,14 @@ export const evccApi = {
       })
       .catch(e => {
         if (stale()) return;
+        // A probe asked again (`force`) that fails says nothing about ha-evcc:
+        // the answer held stays, and so does _capsIncomplete, so the next
+        // probe is scheduled. Only a first probe that fails marks the
+        // feature set empty.
+        if (force && this._caps?.commands?.length) {
+          console.warn("[evcc-card] evcc_intg/capabilities: probe failed, keeping the answer held:", e?.message || e);
+          return;
+        }
         console.warn("[evcc-card] evcc_intg/capabilities not available:", e?.message || e);
         this._caps = { version: null, commands: [] };
       })
@@ -58,9 +75,20 @@ export const evccApi = {
         if (stale()) return;
         this._capsLoaded  = true;
         this._capsLoading = null;
+        if (this._capsIncomplete) this._scheduleCapsRetry();
         this._render();
       });
     return this._capsLoading;
+  },
+
+  // While the loadpoint list is missing, ask again every 15 s, only while the
+  // card is on screen; connectedCallback picks it up again after a detach.
+  _scheduleCapsRetry() {
+    if (this._capsRetryTimer || !this._capsIncomplete || !this.isConnected) return;
+    this._capsRetryTimer = setTimeout(() => {
+      this._capsRetryTimer = null;
+      if (this.isConnected && this._capsIncomplete) this._loadCapabilities(true);
+    }, this._capsRetryMs ?? 15000);
   },
 
   // The probes the debug block and report show, asked for by the debug block
@@ -198,12 +226,15 @@ export const evccApi = {
   // _requestPlanPreview). That keeps an idle plan card at zero backend calls,
   // as agreed with ha-evcc (marq24/ha-evcc#298): plan_preview is uncached
   // server-side, so the card must not generate background/idle traffic.
-  _wsPlanPreviewCached(opts) {
+  // `prime: false` reads the cache only: an input change whose debounced
+  // fetch is still pending asks for nothing here, or every render in between
+  // would ask for the value of that moment.
+  _wsPlanPreviewCached(opts, prime = true) {
     if (!this._hasCmd("plan_preview")) return null;
     const cacheKey = this._planPreviewKey(opts);
     const cached = this._wsCache[cacheKey];
     if (cached) return cached.result;
-    if (!this._wsInflight[cacheKey]) this._wsPlanPreview(opts);
+    if (prime && !this._wsInflight[cacheKey]) this._wsPlanPreview(opts);
     return null;
   },
 
@@ -225,6 +256,9 @@ export const evccApi = {
 
     clearTimeout(this._planPreviewDebounce[lpName]);
     this._planPreviewDebounce[lpName] = setTimeout(() => {
+      // Pending no more: from here the render path may prime again (it reads
+      // the cache only while this is set, see _renderPlanPreview).
+      delete this._planPreviewDebounce[lpName];
       // Convert datetime-local value to ISO 8601 with timezone offset
       const d = new Date(state.time);
       if (isNaN(d.getTime())) return;

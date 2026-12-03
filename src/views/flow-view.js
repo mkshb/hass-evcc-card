@@ -1,4 +1,4 @@
-import { stateVal, attr, unitStr } from "../utils/state.js";
+import { stateVal, attr, unitStr, numVal } from "../utils/state.js";
 import { escHtml } from "../utils/html.js";
 
 // Flow mode (Sankey). Methods are mixed into EvccCard.prototype.
@@ -10,7 +10,6 @@ export const flowView = {
       const unit = unitStr(this._hass, id);
       return unit === "kW" ? raw : raw / 1000;
     };
-    const kwh = id => id ? parseFloat(stateVal(this._hass, id)) || 0 : null;
 
     const nameFromEntity = (entityId) => entityId ? (attr(this._hass, entityId, "title") ?? null) : null;
     const pvSources = this._liveSources(site, "pv", "power", "energy").map(s => ({
@@ -31,7 +30,7 @@ export const flowView = {
     const battChargePow = battPow < 0 ? Math.abs(battPow) : 0;
     const battDischPow  = battPow > 0 ? battPow : 0;
 
-    const batterySoc = kwh(site.battery_soc);
+    const batterySoc = numVal(this._hass, site.battery_soc);
 
     const fmt     = v => v < 10 ? v.toFixed(1) : Math.round(v).toString();
     const useWatt = Math.max(pvPow + battDischPow + bezugPow, homePow + chargePow + battChargePow + feedinPow) < 1;
@@ -51,11 +50,12 @@ export const flowView = {
       const lpPow = kw(ents.charge_power);
       if (lpPow > 0.01) {
         const unit = ents.vehicle_soc ? unitStr(this._hass, ents.vehicle_soc) : "";
-        const soc  = ents.vehicle_soc ? Math.round(parseFloat(stateVal(this._hass, ents.vehicle_soc)) || 0) : null;
+        const raw  = numVal(this._hass, ents.vehicle_soc);
+        const soc  = raw !== null ? Math.round(raw) : null;
         const isHeat = unit.includes("°");
         consumers.push({
           id: isHeat ? "heat" : "ev",
-          label: lpName,
+          label: this._loadpointTitle(lpName, ents),
           pow: lpPow,
           color: "var(--evcc-blue)",
           entity: ents.charge_power,

@@ -1,5 +1,5 @@
 import { _discoverDeviceSources } from "../core/entity-discovery.js";
-import { stateVal, attr, unitStr } from "../utils/state.js";
+import { stateVal, attr, unitStr, numVal } from "../utils/state.js";
 import { escHtml } from "../utils/html.js";
 
 // Site mode. Methods are mixed into EvccCard.prototype.
@@ -423,8 +423,9 @@ export const siteView = {
 
     const lpRows = Object.entries(loadpoints).map(([lpName, ents]) => {
       const unit  = ents.vehicle_soc ? unitStr(this._hass, ents.vehicle_soc) : "";
-      const val   = ents.vehicle_soc ? `${Math.round(parseFloat(stateVal(this._hass, ents.vehicle_soc)) || 0)} ${unit}` : "";
-      const title = this._hass?.states[ents.mode]?.attributes?.loadpoint_title ?? lpName;
+      const socV  = numVal(this._hass, ents.vehicle_soc);
+      const val   = socV !== null ? `${Math.round(socV)} ${unit}` : "";
+      const title = this._loadpointTitle(lpName, ents);
       const icon  = svg(unit.includes("°") ? SITE_MDI.heat : SITE_MDI.ev, "var(--secondary-text-color)");
       return row(icon, val ? `${title} – ${val}` : title, kw(ents.charge_power), "site-pw-blue", true, ents.charge_power);
     }).join("");

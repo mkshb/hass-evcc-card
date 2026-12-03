@@ -65,16 +65,25 @@ export const actions = {
       // When HA never reports a new one (evcc changed back before ha-evcc read
       // it, or did not take the value), the card would keep the written value,
       // so the expiry asks for a render of its own.
-      setTimeout(() => {
-        if (this._expected[entityId] !== note) return;
-        delete this._expected[entityId];
-        if (!this.isConnected) return;
-        this._lastRenderKey = null;
-        this._render();
-      }, EXPECT_MS);
+      setTimeout(() => this._dropExpected(entityId, note), this._expectMs ?? EXPECT_MS);
+      call?.catch?.(() => this._dropExpected(entityId, note));
     }
-    call?.catch?.(() => { delete this._expected[entityId]; });
     return call;
+  },
+
+  // Drops a note that HA never confirmed (expired, or the call failed), only
+  // while it is still the entity's latest, and shows the state HA reports.
+  // The morph leaves a form control alone while its markup says what it said
+  // before (morph.js), and the markup is back where it was before the pick,
+  // so the controls of this entity forget what they were rendered with. A
+  // detached card renders when it is mounted again.
+  _dropExpected(entityId, note) {
+    if (this._expected[entityId] !== note) return;
+    delete this._expected[entityId];
+    const sel = `[data-entity="${typeof CSS !== "undefined" && CSS.escape ? CSS.escape(entityId) : entityId}"]`;
+    for (const el of this.shadowRoot?.querySelectorAll(sel) ?? []) delete el.__evccRendered;
+    this._lastRenderKey = null;
+    if (this.isConnected && this._hass) this._render();
   },
 
   // The state object a render sees for an entity: the real one, or a copy
@@ -82,7 +91,7 @@ export const actions = {
   _expectedState(entityId, real) {
     const e = this._expected[entityId];
     if (!e || !real) return real;
-    if (real.state !== e.from || Date.now() - e.ts > EXPECT_MS) {
+    if (real.state !== e.from || Date.now() - e.ts > (this._expectMs ?? EXPECT_MS)) {
       delete this._expected[entityId];
       return real;
     }

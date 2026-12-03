@@ -1,8 +1,12 @@
-import { discoverEntities } from "../core/entity-discovery.js";
+import { discoverEntities, discoverVehicles } from "../core/entity-discovery.js";
 import { repeatPlanFilter, HA_EVCC_MIN_VERSION } from "../core/constants.js";
 import { stateVal, isOn, unitStr } from "../utils/state.js";
-import { evccDate, fmtDuration, fmtNum, fmtPrice, priceScale } from "../utils/format.js";
+import { evccDate, fmtDuration, fmtNum, fmtPrice, priceScale, wallTimeIn } from "../utils/format.js";
 import { escHtml, escAttr } from "../utils/html.js";
+
+// How long the badge a save or delete sets holds at most, should evcc not
+// take the change (see the badge in _renderPlanBlock).
+const PLAN_BADGE_MS = 90000;
 
 // Charge plan block with preview chart, plan mode and repeating plans. Methods are mixed into EvccCard.prototype.
 export const planningView = {
@@ -19,8 +23,9 @@ export const planningView = {
     return force || !!ents.vehicle_soc || planActive;
   },
 
-  // `vehicleSelect: false` leaves out the vehicle select, for a card that is
-  // about one vehicle and must not put another one on the loadpoint.
+  // `vehicleSelect: false` leaves out the vehicle select: the vehicle mode is
+  // about one vehicle and must not put another one on the loadpoint, the
+  // loadpoint and compact modes pick the vehicle in the header.
   _renderPlanBlock(lpName, ents, force = false, { vehicleSelect = true } = {}) {
     const planActive = ents.plan_active ? isOn(this._hass, ents.plan_active) : false;
     const planTime   = ents.effective_plan_time
@@ -36,21 +41,43 @@ export const planningView = {
 
     const vehicleEntityId    = ents.vehicle_name || null;
     const vehicleAttrs       = vehicleEntityId ? (this._hass.states[vehicleEntityId]?.attributes ?? {}) : {};
-    // "null" is ha-evcc's "no vehicle assigned": the guest vehicle while a car is
-    // plugged in, no vehicle otherwise (evcc's Vehicles/Title.vue).
     const allOptions         = vehicleAttrs.options ?? [];
-    const connected          = !!ents.connected && isOn(this._hass, ents.connected);
     const vehicleAttr        = vehicleAttrs.vehicle ?? null;
 
     if (!this._planState[lpName]) {
-      this._planState[lpName] = { soc: null, energy: null, kind: null, time: null, vehicle: null };
+      this._planState[lpName] = { soc: null, energy: null, kind: null, time: null, vehicle: null, src: null, dirty: false };
     }
     // evcc plans a vehicle with a SoC and a capacity in percent, everything
     // else (guest vehicle, a vehicle without SoC) on the loadpoint in kWh.
     const kind      = this._planKind(ents);
     const maxEnergy = this._planMaxEnergy(ents);
     const planState = this._planState[lpName];
+    // Another vehicle at the loadpoint (picked in the header, the plan select
+    // or in evcc): the inputs are filled anew below in this same render. A
+    // vehicle picked in the card is a written value HA has not reported yet,
+    // so up to then the attributes still are those of the vehicle before;
+    // the inputs follow once HA reports the new one (`src` below).
+    const currentVehicleId = vehicleEntityId ? this._hass.states[vehicleEntityId]?.state : null;
+    if (allOptions.includes(currentVehicleId)) {
+      if (planState.vehicle && planState.vehicle !== currentVehicleId) {
+        Object.assign(planState, { soc: null, time: null, dirty: false, badge: null, error: null });
+      }
+      planState.vehicle = currentVehicleId;
+    }
     if (planState.kind !== kind) { planState.kind = kind; planState.energy = null; }
+    // The inputs follow what HA reports until the user changes one (`dirty`).
+    // A save makes them follow again; HA may report the new plan up to a
+    // minute later (ha-evcc polls evcc), and up to then the values typed stay.
+    // A delete fills them anew at once (the plan reset). `src` is what HA
+    // reported at the last render, so only a change after that point fills
+    // the inputs anew.
+    const src = [planTime, planSoc, ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : "",
+      vehicleEntityId ? stateVal(this._hass, vehicleEntityId) : "", vehicleAttr?.limitSoc ?? "",
+      ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : ""].join("|");
+    if (!planState.dirty && planState.src != null && planState.src !== src) {
+      planState.soc = null; planState.time = null; planState.energy = null;
+    }
+    planState.src = src;
     if (kind === "energy" && planState.energy == null) {
       // The saved target from ha-evcc; while its sensor is off (ha-evcc creates
       // it disabled) the value this card sent last, rather than 10 kWh (#207).
@@ -68,6 +95,12 @@ export const planningView = {
         : vehicleLimitSoc ?? (entityLimitSoc > 0 ? entityLimitSoc : 80);
     }
 
+    // A time the card filled in passes while nobody looks (tomorrow 07:00 is
+    // this morning on the next day): it is filled anew, rather than lock the
+    // plan button with a note about a time nobody picked. A time typed stays.
+    if (planState.time != null && planState.time === planState.timeFilled && this._planTimePast(planState.time)) {
+      planState.time = null;
+    }
     if (this._planState[lpName].time == null) {
       let initDt = "";
       if (planTime && planTime !== "unknown" && planTime !== "unavailable") {
@@ -85,43 +118,22 @@ export const planningView = {
         initDt = new Date(tomorrow - offset).toISOString().slice(0, 16);
       }
       this._planState[lpName].time = initDt;
+      this._planState[lpName].timeFilled = initDt;
     }
 
     const defaultSoc     = this._planState[lpName].soc;
     const defaultDt      = this._planState[lpName].time;
+    const timePast       = this._planTimePast(defaultDt);
 
-    const currentVehicleId = vehicleEntityId ? this._hass.states[vehicleEntityId]?.state : null;
-
-    const dbIdToName = {};
-    allOptions.forEach(id => {
-      if (id === "null") {
-        dbIdToName[id] = this._t(connected ? "vehicleGuest" : "vehicleNone");
-        return;
-      }
-      if (id === currentVehicleId && vehicleAttr?.name && vehicleAttr.name !== "null") {
-        dbIdToName[id] = vehicleAttr.name;
-        return;
-      }
-      const path = `component.evcc_intg.entity.select.vehiclename.state.${String(id).toLowerCase()}`;
-      const translated = this._hass.localize(path);
-      dbIdToName[id] = translated || id;
-    });
-
-    if (allOptions.includes(currentVehicleId)) {
-      if (this._planState[lpName].vehicle && this._planState[lpName].vehicle !== currentVehicleId) {
-        this._planState[lpName].soc  = null;
-        this._planState[lpName].time = null;
-      }
-      this._planState[lpName].vehicle = currentVehicleId;
-    }
     const defaultVehicle = this._planState[lpName].vehicle;
 
-    const vehicleSelectHtml = vehicleSelect && allOptions.some(id => id !== "null") ? `
+    const choices = vehicleSelect ? this._vehicleChoices(ents) : null;
+    const vehicleSelectHtml = choices ? `
       <div class="plan-row">
         <label>${this._t("vehicle")}</label>
         <select class="plan-vehicle-select" data-lp="${escAttr(lpName)}" data-entity="${vehicleEntityId ?? ""}">
-          ${allOptions.map(id => `
-            <option value="${escAttr(id)}" ${id === defaultVehicle ? "selected" : ""}>${escHtml(dbIdToName[id])}</option>
+          ${choices.options.map(o => `
+            <option value="${escAttr(o.id)}" ${o.id === defaultVehicle ? "selected" : ""}>${escHtml(o.name)}</option>
           `).join("")}
         </select>
       </div>` : "";
@@ -175,9 +187,25 @@ export const planningView = {
         </select>
       </div>` : "";
 
-    const planBadge = planActive
+    // The badge names what HA reports. A save or delete sets its own
+    // (`planState.badge`) while HA still reports the plan before it: it holds
+    // until HA reports anything else on the plan than it did then (`from`:
+    // active, plan time, the plan of the vehicle's own, the kWh target; a
+    // delete can leave a repeating plan, which keeps the badge at planned),
+    // and at most 90 s, should evcc not have taken the change (a timer ends it
+    // on a card that does not render, _planBadgeHeld). Plan state, so a render
+    // in between keeps it (morph.js leaves nothing the card wrote).
+    const haBadge = planActive ? "active"
+      : planTime && planTime !== "unknown" && planTime !== "unavailable" ? "planned" : "none";
+    const haPlan = [planActive, planTime, ents.vehicle_plans_time ? stateVal(this._hass, ents.vehicle_plans_time) : "",
+      ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : ""].join("|");
+    const held = planState.badge;
+    if (held && (held.from !== haPlan || Date.now() - held.ts >= (this._planBadgeMs ?? PLAN_BADGE_MS))) planState.badge = null;
+    Object.assign(planState, { haBadge, haPlan });
+    const badge = planState.badge?.value ?? haBadge;
+    const planBadge = badge === "active"
       ? `<span class="plan-badge active">${this._t("chargingByPlan")}</span>`
-      : (planTime && planTime !== "unknown" && planTime !== "unavailable")
+      : badge === "planned"
         ? `<span class="plan-badge planned">${this._t("planned")}</span>`
         : `<span class="plan-badge">${this._t("noPlan")}</span>`;
 
@@ -212,7 +240,7 @@ export const planningView = {
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
                       title="${this._t("sliderEditHint")}">${planState.energy} kWh</button>` : `
               <input type="range" class="plan-soc-range" data-kind="soc"
-                     min="20" max="100" step="5" value="${defaultSoc}"
+                     min="5" max="100" step="5" value="${defaultSoc}"
                      data-lp="${escAttr(lpName)}" />
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
                       title="${this._t("sliderEditHint")}">${defaultSoc} %</button>`}
@@ -221,15 +249,81 @@ export const planningView = {
           ${contHtml}
           ${preHtml}
         </div>
+        ${timePast ? `<div class="plan-past">${escHtml(this._t("planTimeInPast"))}</div>` : ""}
         ${this._renderPlanPreview(lpName)}
         <div class="plan-actions">
-          <button class="plan-btn save" data-lp="${escAttr(lpName)}">${this._t("setPlan")}</button>
-          ${(planActive || (planTime && planTime !== "unknown" && planTime !== "unavailable"))
+          <button class="plan-btn save" data-lp="${escAttr(lpName)}"${timePast ? " disabled" : ""}>${this._t("setPlan")}</button>
+          ${this._planDeletable(ents, kind, planActive, planTime)
             ? `<button class="plan-btn delete" data-lp="${escAttr(lpName)}">${this._t("deletePlan")}</button>`
             : ""}
         </div>
+        ${planState.error ? `<div class="plan-error">${escHtml(planState.error)}</div>` : ""}
       </div>
     `;
+  },
+
+  // The badge a save or delete holds while HA still reports the plan before
+  // it; none when HA already names it so. Its end after PLAN_BADGE_MS is read
+  // in a render, and a card whose entities do not move renders nothing, so
+  // the end asks for a render of its own while the badge is still this one
+  // (as _expect does). A detached card renders when it is mounted again.
+  _planBadgeHeld(lpName, value) {
+    const { haBadge, haPlan } = this._planState[lpName] ?? {};
+    if (haBadge == null) return null;
+    if (value === "planned" ? haBadge !== "none" : haBadge === "none") return null;
+    const held = { value, from: haPlan, ts: Date.now() };
+    setTimeout(() => {
+      const st = this._planState[lpName];
+      if (st?.badge !== held) return;
+      st.badge = null;
+      this._lastRenderKey = null;
+      if (this.isConnected && this._hass) this._render();
+    }, this._planBadgeMs ?? PLAN_BADGE_MS);
+    return held;
+  },
+
+  // The vehicles of a loadpoint's vehicle select, named as evcc names them, for
+  // the plan block and the loadpoint header: { entityId, current, options:
+  // [{ id, name }] }. Null without the select, without a vehicle in evcc, or
+  // while the select reports none of its options. "null" is ha-evcc's "no
+  // vehicle assigned": the guest vehicle while a car is plugged in, no vehicle
+  // otherwise (evcc's Vehicles/Title.vue).
+  _vehicleChoices(ents) {
+    const entityId = ents.vehicle_name;
+    const st       = entityId ? this._hass.states[entityId] : null;
+    const ids      = st?.attributes?.options ?? [];
+    const current  = st?.state;
+    if (!ids.some(id => id !== "null") || !ids.includes(current)) return null;
+    const vehicle   = st.attributes.vehicle ?? null;
+    const connected = !!ents.connected && isOn(this._hass, ents.connected);
+    // Right after a pick the state is the new vehicle while the attributes
+    // still describe the one before (the noted value, actions.js): its name
+    // counts only for the vehicle it belongs to (evccName).
+    const own  = vehicle && (!vehicle.evccName || vehicle.evccName === current);
+    const name = id => id === "null" ? this._t(connected ? "vehicleGuest" : "vehicleNone")
+      : id === current && own && vehicle?.name && vehicle.name !== "null" ? vehicle.name
+      : this._hass.localize(`component.evcc_intg.entity.select.vehiclename.state.${String(id).toLowerCase()}`) || id;
+    return { entityId, current, options: ids.map(id => ({ id, name: name(id) })) };
+  },
+
+  // Whether there is a plan to delete. evcc's effective plan time names the
+  // next repeating plan too, which the delete services do not touch: a SoC
+  // plan of its own reads from the vehicle's plan time, a kWh plan from its
+  // energy. Without those sensors, the effective plan as before.
+  _planDeletable(ents, kind, planActive, planTime) {
+    const set = v => !!v && v !== "unknown" && v !== "unavailable" && new Date(v).getFullYear() > 2000;
+    if (kind === "soc" && ents.vehicle_plans_time) return set(stateVal(this._hass, ents.vehicle_plans_time));
+    if (kind === "energy" && ents.plan_energy) return parseFloat(stateVal(this._hass, ents.plan_energy)) > 0;
+    return planActive || set(planTime);
+  },
+
+  // A target time that is not ahead of now: evcc refuses such a plan ("timestamp
+  // is in the past"), and ha-evcc reports that only in a service response, so
+  // the card would show a plan evcc never took. Like evcc's targetIsInThePast
+  // (PlanStaticSettings.vue) the plan cannot be set then.
+  _planTimePast(time) {
+    const t = time ? new Date(time).getTime() : NaN;
+    return !isNaN(t) && t <= Date.now();
   },
 
   // evcc's targetIsAboveVehicleLimit (ChargingPlans/Warnings.vue): the plan
@@ -289,8 +383,10 @@ export const planningView = {
     const ts = d.toISOString();
     // Cache-only read: serve the cached preview, prime one fetch if absent.
     // Never refetches on its own → an idle plan card makes zero backend calls.
+    // While an input change waits for its debounced fetch (_requestPlanPreview),
+    // nothing is primed: that fetch asks for the value the input ends on.
     const res = this._wsPlanPreviewCached({ loadpoint: lpIdx, kind: target.kind, value: target.value, timestamp: ts,
-                                            settings: this._planSettingsKey(lpName) });
+                                            settings: this._planSettingsKey(lpName) }, !this._planPreviewDebounce[lpName]);
     if (!res) {
       return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div></div>`;
     }
@@ -428,8 +524,7 @@ export const planningView = {
         const frac = (targetTs - slotsStart) / (slotsEnd - slotsStart);
         const tx = ML + xOffset + frac * totalBarW;
         const td = new Date(targetTs);
-        const dayNames = ["So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"];
-        const tLabel = `${dayNames[td.getDay()]}, ${String(td.getHours()).padStart(2,"0")}:${String(td.getMinutes()).padStart(2,"0")}`;
+        const tLabel = `${this._t("weekday" + td.getDay())}, ${String(td.getHours()).padStart(2,"0")}:${String(td.getMinutes()).padStart(2,"0")}`;
         targetMarker = `
           <line x1="${tx}" y1="${MT + CH}" x2="${tx}" y2="${MT + CH + 14}"
             stroke="var(--evcc-green,#22c55e)" stroke-width="1.5"/>
@@ -446,16 +541,20 @@ export const planningView = {
     const durStr  = fmtDuration(preview.duration ?? 0);
     const powerKw = fmtNum((preview.power ?? 0) / 1000, 1);
 
-    // Average cost/emission from plan slots
-    const planSlots = preview.plan || [];
-    const avgVal = planSlots.length > 0
-      ? planSlots.reduce((sum, r) => sum + (r.value ?? 0), 0) / planSlots.length
-      : 0;
+    // Average cost/emission of the plan's slots, weighted by their length and
+    // without the slots that have no value, as evcc does (Preview.vue avgValue).
+    let hours = 0, weighted = 0;
+    for (const r of preview.plan || []) {
+      const s = evccDate(r.start)?.getTime(), e = evccDate(r.end)?.getTime();
+      if (!r.value || s == null || e == null || e <= s) continue;
+      hours += (e - s) / 3600000; weighted += (e - s) / 3600000 * r.value;
+    }
+    const avgVal = hours ? weighted / hours : null;
 
     const isCo2 = preview.smartCostType === "co2";
     const currency = preview.currency || "€";
-    const avgLabel = isCo2 ? "CO₂-Emission Ø" : `${this._t("planPreviewCost")} Ø`;
-    const avgStr = isCo2
+    const avgLabel = isCo2 ? this._t("planPreviewCo2") : `${this._t("planPreviewCost")} Ø`;
+    const avgStr = avgVal === null ? "–" : isCo2
       ? `${Math.round(avgVal)} g/kWh`
       : escHtml(fmtPrice(avgVal, currency, this._hass?.language));
 
@@ -475,7 +574,7 @@ export const planningView = {
     if (Object.keys(loadpoints).length === 0) return this._renderEmpty(loadpoints);
     return Object.entries(loadpoints).map(([lpName, ents]) => {
       const planHtml    = this._renderPlanBlock(lpName, ents, true);
-      const sessionHtml = this._renderSessionInfo(ents);
+      const sessionHtml = this._renderSessionInfo(ents, !!ents.charging && isOn(this._hass, ents.charging));
       if (!planHtml) return "";
       return `
         <div class="loadpoint">
@@ -491,26 +590,18 @@ export const planningView = {
 
   // Repeating plans (ha-evcc 2026.6.1+) are vehicle-scoped switches
   // (switch.<prefix><vehicle>_repeating_plan_N) and therefore never land in the
-  // loadpoint buckets of discoverEntities(). We scan hass.states directly and
-  // group the plans by vehicle.
+  // loadpoint buckets of discoverEntities(). discoverVehicles() groups them by
+  // vehicle and leaves out a second installation under a longer prefix
+  // ("evcc_demo_" next to "evcc_").
   _discoverRepeatingPlans() {
-    const prefix    = this._getPrefix();
-    const escPrefix = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const re        = new RegExp(`^switch\\.${escPrefix}(.+)_repeating_plan_(\\d+)$`);
-    const states    = this._hass.states;
-    const groups     = {};
-
-    for (const entityId of Object.keys(states)) {
-      const m = entityId.match(re);
-      if (!m) continue;
-      const slug = m[1];
-      const plan = this._readRepeatingPlan(entityId, parseInt(m[2], 10));
-      if (!plan) continue;
-
-      if (!groups[slug]) {
-        groups[slug] = { slug, vehicleName: this._vehicleNameForSlug(slug), plans: [] };
+    const groups = {};
+    for (const [slug, vehicle] of Object.entries(discoverVehicles(this._hass, this._getPrefix()))) {
+      for (const entityId of vehicle.repeating_plans) {
+        const plan = this._readRepeatingPlan(entityId, parseInt(entityId.match(/_repeating_plan_(\d+)$/)[1], 10));
+        if (!plan) continue;
+        groups[slug] ??= { slug, vehicleName: this._vehicleNameForSlug(slug), plans: [] };
+        groups[slug].plans.push(plan);
       }
-      groups[slug].plans.push(plan);
     }
 
     let result = Object.values(groups)
@@ -649,25 +740,27 @@ export const planningView = {
         const lpName = input.dataset.lp;
         const energy = input.dataset.kind === "energy";
         const val    = parseInt(input.value, 10);
-        if (this._planState[lpName]) this._planState[lpName][energy ? "energy" : "soc"] = val;
+        if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true, error: null });
         const span = input.nextElementSibling;
         if (span) span.textContent = `${val} ${energy ? "kWh" : "%"}`;
       });
-      input.addEventListener("pointerup", () => {
+      // A finished change renders: the markup then carries the value the user
+      // set, and a target the card sets later (another vehicle, a save, a new
+      // plan from HA) reaches the slider even when it equals the one rendered
+      // before (morph.js leaves a control alone while its markup stays). The
+      // preview is asked for first, so the render primes none of its own.
+      const settled = (preview) => {
         this._isDragging = false;
-        this._requestPlanPreview(input.dataset.lp);
-        if (this._pendingRender) { this._pendingRender = false; this._render(); }
-      });
-      input.addEventListener("blur", () => {
-        if (this._isDragging) {
-          this._isDragging = false;
-          if (this._pendingRender) { this._pendingRender = false; this._render(); }
-        }
-      });
+        if (preview) this._requestPlanPreview(input.dataset.lp);
+        this._pendingRender = false;
+        this._lastRenderKey = null; this._render();
+      };
+      input.addEventListener("pointerup", () => settled(true));
+      input.addEventListener("blur", () => { if (this._isDragging) settled(false); });
       // Keyboard changes update the state via "input" but never asked for a preview.
       input.addEventListener("keyup", (e) => {
         if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"].includes(e.key)) {
-          this._requestPlanPreview(input.dataset.lp);
+          settled(true);
         }
       });
     });
@@ -684,8 +777,11 @@ export const planningView = {
           unit:  energy ? "kWh" : "%",
           value: parseInt(input?.value, 10),
           onApply: (val) => {
-            if (this._planState[lpName]) this._planState[lpName][energy ? "energy" : "soc"] = val;
+            if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true, error: null });
             this._requestPlanPreview(lpName);
+            // The panel closes right after this and renders what is pending:
+            // the markup carries the value typed (see `settled` above).
+            this._lastRenderKey = null; this._pendingRender = true;
           },
         });
       });
@@ -694,8 +790,12 @@ export const planningView = {
     this._fresh("input.plan-time-input").forEach(input => {
       input.addEventListener("change", () => {
         const lpName = input.dataset.lp;
-        if (this._planState[lpName]) this._planState[lpName].time = input.value;
+        if (this._planState[lpName]) Object.assign(this._planState[lpName], { time: input.value, dirty: true, error: null });
+        // The debounce first, so the render below finds it pending and asks
+        // for no preview of its own; the note and the locked button follow
+        // the time at once.
         this._requestPlanPreview(lpName);
+        this._lastRenderKey = null; this._render();
       });
     });
 
@@ -705,9 +805,7 @@ export const planningView = {
         const eid    = sel.dataset.entity;
         const val    = sel.value;
         if (this._planState[lpName]) {
-          this._planState[lpName].vehicle = val;
-          this._planState[lpName].soc     = null;
-          this._planState[lpName].time    = null;
+          Object.assign(this._planState[lpName], { vehicle: val, soc: null, time: null, dirty: false, badge: null, error: null });
         }
         if (eid && this._hass) {
           this._setSelectOption(eid, val);
@@ -724,32 +822,26 @@ export const planningView = {
         const dtValue = state.time || "";
 
         if (!dtValue) { alert(this._t("noTimeAlert")); return; }
+        // The time can pass while the card shows it: checked again on the click.
+        if (this._planTimePast(dtValue)) { this._lastRenderKey = null; this._render(); return; }
 
-        const showError = (msg) => {
-          const block = btn.closest(".plan-block");
-          if (!block) return;
-          let errEl = block.querySelector(".plan-error");
-          if (!errEl) {
-            errEl = document.createElement("div");
-            errEl.className = "plan-error";
-            block.querySelector(".plan-actions")?.after(errEl);
-          }
-          errEl.textContent = msg;
+        // Error and badge are plan state the template renders (see the badge
+        // in _renderPlanBlock); the error stands until the time or the target
+        // changes, the plan is saved or deleted here, or another vehicle
+        // comes. A change made in evcc does not end it. The answer can come
+        // after Lovelace took the card off the page: it renders on its return.
+        const show = (fields) => {
+          if (this._planState[lpName]) Object.assign(this._planState[lpName], fields);
+          this._lastRenderKey = null;
+          if (this.isConnected) this._render();
         };
-        const showSuccess = () => {
-          const block = btn.closest(".plan-block");
-          if (!block) return;
-          const errEl = block.querySelector(".plan-error");
-          if (errEl) errEl.remove();
-          const badge = block.querySelector(".plan-badge");
-          if (badge) { badge.textContent = this._t("planned"); badge.classList.remove("active"); badge.classList.add("planned"); }
-        };
+        const showError   = (msg) => show({ error: msg });
+        const showSuccess = () => show({ error: null, badge: this._planBadgeHeld(lpName, "planned") });
 
         const vehicleDbId = (state.vehicle && state.vehicle !== "null") ? state.vehicle : null;
-        const dt  = new Date(dtValue);
-        const pad = n => String(n).padStart(2, "0");
-        const startdate = `${dt.getFullYear()}-${pad(dt.getMonth()+1)}-${pad(dt.getDate())} ` +
-                          `${pad(dt.getHours())}:${pad(dt.getMinutes())}:${pad(dt.getSeconds())}`;
+        // The input runs on the browser's clock, ha-evcc reads the date on
+        // HA's (set_plan): the same moment, written on HA's clock.
+        const startdate = wallTimeIn(new Date(dtValue), this._hass?.config?.time_zone);
 
         // A SoC target goes to the vehicle, a kWh target to the loadpoint by its
         // evcc index. ha-evcc takes a call it cannot use without an error and
@@ -781,21 +873,20 @@ export const planningView = {
         const planSt      = this._planState[lpName] || {};
         // A kWh plan lives on the loadpoint, a SoC plan on the vehicle.
         const vehicleDbId = planSt.kind !== "energy" && planSt.vehicle && planSt.vehicle !== "null" ? planSt.vehicle : null;
-        const block       = btn.closest(".plan-block");
+        // Rendered by the plan reset that follows.
         const resetBadge  = () => {
-          const badge = block?.querySelector(".plan-badge");
-          if (badge) { badge.textContent = this._t("noPlan"); badge.classList.remove("active", "planned"); }
+          if (this._planState[lpName]) Object.assign(this._planState[lpName], { error: null, badge: this._planBadgeHeld(lpName, "none") });
         };
         if (vehicleDbId) {
           this._deleteVehiclePlan(vehicleDbId)
-            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null } })); })
+            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null, cleared: true } })); })
             .catch(e => console.warn("[evcc-card] delete plan:", e));
         } else {
           // Deleting works without a kWh target, it only needs the evcc index.
           const lpIdx = this._lpIndex(lpName);
           if (lpIdx == null) { console.warn("[evcc-card] delete plan: no loadpoint index for", lpName); return; }
           this._deleteLoadpointPlan(lpIdx)
-            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null } })); })
+            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null, cleared: true } })); })
             .catch(e => console.warn("[evcc-card] delete plan:", e));
         }
       });
@@ -813,6 +904,7 @@ export const planCss = `
       .plan-badge.active  { background: color-mix(in srgb, var(--evcc-green) 15%, transparent); color: var(--evcc-green); border-color: var(--evcc-green); }
       .plan-projection { display: flex; flex-direction: column; gap: 3px; font-size: .78rem; color: var(--secondary-text-color); margin-bottom: 10px; padding: 7px 10px; background: var(--secondary-background-color, rgba(0,0,0,.08)); border-radius: 6px; }
       .plan-projection strong { color: var(--primary-text-color); }
+      .plan-past { font-size: .78rem; color: var(--error-color, #ef4444); margin: 2px 0 10px; }
       .plan-warning { font-size: .78rem; color: var(--warning-color, #ff9800); margin-bottom: 10px; padding: 7px 10px; background: color-mix(in srgb, var(--warning-color, #ff9800) 10%, transparent); border-radius: 6px; }
       .plan-inputs { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
       .plan-row { display: flex; align-items: center; gap: 8px; font-size: .83rem; flex-wrap: wrap; }
@@ -825,6 +917,7 @@ export const planCss = `
       .plan-btn { flex: 1; padding: 7px 10px; border-radius: 7px; border: 1px solid var(--divider-color); font-size: .8rem; font-weight: 600; cursor: pointer; transition: all .15s; background: transparent; color: var(--primary-text-color); }
       .plan-btn.save { background: var(--primary-color); color: #fff; border-color: var(--primary-color); }
       .plan-btn.save:hover { filter: brightness(1.1); }
+      .plan-btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
       .plan-btn.delete { color: #ef4444; border-color: #ef444466; }
       .plan-btn.delete:hover { background: #ef444422; }
       select.plan-vehicle-select,

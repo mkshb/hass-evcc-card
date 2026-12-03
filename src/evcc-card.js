@@ -1,6 +1,6 @@
 import { detectIntegration, discoverEntities, installedPrefixes, selectLoadpoints, partitionDisabledLoadpoints, isLoadpointDisabled } from "./core/entity-discovery.js";
 import { CARD_SIZES, CARD_SIZE_DETAILS, CARD_SIZE_FOOTER, RENDER_ATTRS, SINGLE_LOADPOINT_MODES, normalizeStatsPeriod, validateCardConfig, loadpointFilter } from "./core/constants.js";
-import { stateVal, unitStr } from "./utils/state.js";
+import { unitStr, numVal } from "./utils/state.js";
 import { escHtml } from "./utils/html.js";
 import { morphInto } from "./utils/morph.js";
 import { socFillGradient, fmtCountdownFromISO } from "./utils/format.js";
@@ -45,6 +45,7 @@ export class EvccCard extends HTMLElement {
     this._registryRead     = false;       // whether the registry could be read (needs an administrator)
     this._enabling      = {};     // entity id -> outcome of enabling it from the card (disabled-entities.js)
     this._debugReturn   = null;   // the config the warning triangle left for the debug view
+    this._debugCopy     = null;   // the copy note and the report field, see _attachDebugListeners
     this._renderTimer   = null;
     this._lastRenderKey = null;
     this._countdownInterval = null;
@@ -91,22 +92,26 @@ export class EvccCard extends HTMLElement {
         if (e.detail.energy > 0) this._planEnergySent[lpName] = e.detail.energy;
         else delete this._planEnergySent[lpName];
       }
-      setTimeout(() => {
-        if (lpName) {
-          delete this._planState[lpName];
-          clearTimeout(this._planPreviewDebounce[lpName]);
-          delete this._planPreviewDebounce[lpName];
-        } else {
-          this._planState = {};
-          for (const k of Object.keys(this._planPreviewDebounce)) clearTimeout(this._planPreviewDebounce[k]);
-          this._planPreviewDebounce = {};
-        }
-        // Purge preview cache entries
-        for (const key of Object.keys(this._wsCache)) {
-          if (key.startsWith("plan:")) delete this._wsCache[key];
-        }
-        if (this._hass) this._render();
-      }, 1500);
+      // A plan was saved: the inputs keep their values and follow HA again from
+      // its next change (see _renderPlanBlock), so they neither jump back to
+      // the plan HA still reports nor stay apart from evcc. A deleted plan
+      // (`cleared`) leaves nothing to keep: the inputs are filled anew at once,
+      // a kWh target too, whose sensor ha-evcc creates disabled (#207).
+      const clean = st => { st.dirty = false; if (e.detail?.cleared) Object.assign(st, { soc: null, time: null, energy: null }); };
+      if (lpName) {
+        if (this._planState[lpName]) clean(this._planState[lpName]);
+        clearTimeout(this._planPreviewDebounce[lpName]);
+        delete this._planPreviewDebounce[lpName];
+      } else {
+        for (const st of Object.values(this._planState)) clean(st);
+        for (const k of Object.keys(this._planPreviewDebounce)) clearTimeout(this._planPreviewDebounce[k]);
+        this._planPreviewDebounce = {};
+      }
+      // Purge preview cache entries
+      for (const key of Object.keys(this._wsCache)) {
+        if (key.startsWith("plan:")) delete this._wsCache[key];
+      }
+      if (this._hass && this.isConnected) this._render();
     };
   }
 
@@ -121,6 +126,7 @@ export class EvccCard extends HTMLElement {
     // A render that was cancelled on detach is scheduled again from the state
     // we already hold; the setter renders only when something changed.
     if (this._hass) this.hass = this._hass;
+    this._scheduleCapsRetry();
   }
 
   disconnectedCallback() {
@@ -133,6 +139,7 @@ export class EvccCard extends HTMLElement {
     // against a DOM nobody sees, and the re-mount renders from the state held.
     if (this._renderTimer)   { clearTimeout(this._renderTimer);   this._renderTimer   = null; }
     if (this._wsRenderTimer) { clearTimeout(this._wsRenderTimer); this._wsRenderTimer = null; }
+    if (this._capsRetryTimer) { clearTimeout(this._capsRetryTimer); this._capsRetryTimer = null; }
     // The re-mount sets the same hass object again; without a snapshot the
     // setter compares the key instead of the state identities, so the render
     // cancelled here is picked up and an unchanged card renders nothing.
@@ -242,6 +249,8 @@ export class EvccCard extends HTMLElement {
     this._caps        = null;
     this._capsLoaded  = false;
     this._capsLoading = null;
+    this._capsIncomplete = false;
+    if (this._capsRetryTimer) { clearTimeout(this._capsRetryTimer); this._capsRetryTimer = null; }
     this._lpIndexMap  = {};
     this._lpTitleMap  = {};
     this._wsCache     = {};
@@ -400,6 +409,7 @@ export class EvccCard extends HTMLElement {
     validateCardConfig(config);
     this._config = config || {};
     this._debugReturn = null;
+    this._debugCopy   = null;
     this._syncIntegrationInstance();
     // The stats mode opens on the most recent month when nothing is
     // configured; `none` only hides the footer, so the full view shows that
@@ -590,7 +600,9 @@ export class EvccCard extends HTMLElement {
             : this._config.mode === "forecast"
             ? this._renderForecastBlock(site, loadpoints)
             : this._config.mode === "vehicle"
-            ? this._renderVehicleMode(lpEnabled)
+            // The vehicle can be at any loadpoint: `loadpoint` and `loadpoints`
+            // do not apply here, also when left over from another mode.
+            ? this._renderVehicleMode(partitionDisabledLoadpoints(this._hass, loadpoints).enabled)
             : this._config.mode === "site"
               ? this._renderSiteBlock(site, loadpoints)
               : this._config.mode === "flow"
@@ -644,16 +656,17 @@ export class EvccCard extends HTMLElement {
       if (!entityId) return;
 
       if (type === "soc-fill") {
-        const soc      = parseFloat(stateVal(this._hass, entityId)) || 0;
+        const soc      = numVal(this._hass, entityId) ?? 0;
         const minSoc   = parseFloat(el.dataset.minSoc)   || 0;
         const limitSoc = parseFloat(el.dataset.limitSoc) || 100;
         el.style.width      = `${soc}%`;
         el.style.background = socFillGradient(soc, minSoc, limitSoc);
       } else if (type === "soc-pct") {
-        const soc = parseFloat(stateVal(this._hass, entityId)) || 0;
-        el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M15.67,4H14V2H10V4H8.33C7.6,4 7,4.6 7,5.33V20.67C7,21.4 7.6,22 8.33,22H15.67C16.4,22 17,21.4 17,20.67V5.33C17,4.6 16.4,4 15.67,4M13,18H11V16H9L12,11V14H14L13,18Z"/></svg> ${Math.round(soc)} ${escHtml(unitStr(this._hass, entityId))}`;
+        const soc = numVal(this._hass, entityId);
+        el.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M15.67,4H14V2H10V4H8.33C7.6,4 7,4.6 7,5.33V20.67C7,21.4 7.6,22 8.33,22H15.67C16.4,22 17,21.4 17,20.67V5.33C17,4.6 16.4,4 15.67,4M13,18H11V16H9L12,11V14H14L13,18Z"/></svg> ${soc === null ? "–" : Math.round(soc)} ${escHtml(unitStr(this._hass, entityId))}`;
       } else if (type === "power") {
-        el.textContent = `${parseFloat(stateVal(this._hass, entityId)).toFixed(1)} ${unitStr(this._hass, entityId)}`;
+        const power = numVal(this._hass, entityId);
+        el.textContent = `${power === null ? "–" : power.toFixed(1)} ${unitStr(this._hass, entityId)}`;
       }
     });
   }

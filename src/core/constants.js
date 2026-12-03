@@ -1,4 +1,4 @@
-export const EVCC_CARD_VERSION = "0.10.3";
+export const EVCC_CARD_VERSION = "0.10.4";
 
 // The oldest ha-evcc the card supports: the first release whose WebSocket data
 // API (evcc_intg/capabilities, sessions, plan_preview) also names the evcc index
@@ -14,8 +14,9 @@ export const FEATURES = [
   { suffix: "min_current",         domain: "select",        type: "select_slider", lp: true,  core: true },
   { suffix: "max_current",         domain: "select",        type: "select_slider", lp: true,  core: true },
   { suffix: "min_soc",             domain: "select",        type: "select_slider", lp: true  },
+  // Only the number: ha-evcc's select of the same name is the vehicle's own
+  // default limit (vehicles/<name>/limitsoc), not the limit of this charge.
   { suffix: "limit_soc",           domain: "number",        type: "slider",        lp: true,  core: true },
-  { suffix: "limit_soc",           domain: "select",        type: "select_slider", lp: true,  core: true },
   { suffix: "limit_energy",        domain: "number",        type: "slider",        lp: true  },
   { suffix: "smart_cost_limit",    domain: "number",        type: "slider",        lp: true  },
   { suffix: "smart_feed_in_priority_limit", domain: "number", type: "slider",      lp: true  },

@@ -153,11 +153,12 @@ def done(page):
 
 def open_card(page, port, config=None, mode=None, dark=False, width=400, lang="de", ws=True, set=None, disable=None,
               rename=None, attrs=None, tariff=None, second=None, wsname=None, admin=True, drop=None,
-              vehicle_device=True, optimizer=False, battery_ext=False, optimize=False, caps_version=None, dynamic=False,
+              vehicle_device=True, optimizer=False, battery_ext=False, optimize=False, caps_version=None, caps_late=0, dynamic=False,
               automatic=None, move=None):
     q = {"w": width, "lang": lang}
     if dynamic: q["dyn"] = 1 if dynamic is True else dynamic
     if caps_version: q["capsver"] = caps_version
+    if caps_late: q["capslate"] = caps_late
     if optimizer: q["optimizer"] = 1 if optimizer is True else optimizer
     if battery_ext: q["battext"] = 1
     if optimize: q["optimize"] = 1
@@ -203,6 +204,17 @@ def svc(page):
 
 def in_card(sel):
     return f"evcc-card {sel}"
+
+
+def push_states(page, sets=None):
+    """An update from HA: the given states (entity id: state), the PV power one
+    up so there is always a change, then the render it starts, at once."""
+    page.evaluate("""(sets) => { const st = { ...window.__hass.states };
+        const id = 'sensor.evcc_pv_power'; st[id] = { ...st[id], state: String(Number(st[id].state) + 1) };
+        for (const [k, v] of Object.entries(sets)) st[k] = { ...st[k], state: v };
+        window.__hass.states = st; const c = window.__card; c.hass = { ...window.__hass, states: st };
+        c._lastRenderKey = null; c._render(); }""", sets or {})
+    page.wait_for_timeout(200)
 
 
 def render_smoke(browser, port, t):
@@ -254,6 +266,43 @@ def render_smoke(browser, port, t):
     page.evaluate("() => { const c = window.__card; c._lastRenderKey = null; c._render(); c._render(); }")
     t.check(page.evaluate("window.__card.shadowRoot.adoptedStyleSheets.length") == 1, "re-renders keep a single adopted sheet")
     done(page)
+
+    # A sensor without a value (evcc not reached) reads as nothing, not as 0 %
+    # or NaN: the charge levels, the temperature of the heat pump and the
+    # charging power, in every mode that shows them.
+    t.group("render - values that are not there")
+    gone = {"sensor.evcc_battery_soc": "unavailable", "sensor.evcc_openwb_vehicle_soc": "unavailable",
+            "sensor.evcc_wp_vehicle_soc": "unknown", "sensor.evcc_openwb_charge_power": "unavailable"}
+    text = lambda page: page.evaluate("window.__card.shadowRoot.textContent.replace(/\\s+/g, ' ')")
+    for mode, bad, extra in (
+            ("loadpoint", ["NaN", "56 %"], lambda p: p.locator(in_card('[data-live-type="soc-pct"]')).inner_text().strip().startswith("–")
+                                                  and p.locator(in_card(".power-value")).inner_text().strip().startswith("–")),
+            ("battery",   ["NaN", " von "], lambda p: p.locator(in_card(".batt-status-soc")).inner_text().strip() == "–"),
+            ("flow",      ["NaN", " 0 % ", " 0 °C"], None),
+            ("grid",      ["NaN", " · 0 %", " · 0 °C"], None),
+            ("site",      ["NaN", " – 0 %", " – 0 °C"], None)):
+        page = new_page(browser, 480, 1800)
+        cfg = {"mode": mode, "loadpoint": "openwb"} if mode == "loadpoint" else {"mode": mode}
+        errors = open_card(page, port, config=cfg, set=gone, battery_ext=(mode == "battery"))
+        page.evaluate("() => window.__card._updateLiveValues()")
+        txt = text(page)
+        found = [b for b in bad if b in txt]
+        t.check(not errors and not found and (extra is None or extra(page)),
+                f"{mode}: a missing value shows no 0 % and no NaN", f"{found} {'; '.join(errors)[:120]} {txt[:240]}")
+        done(page)
+
+    # The loadpoints are named with evcc's title wherever a mode lists them
+    # (_loadpointTitle), not with the slug of their entity ids.
+    t.group("render - loadpoint titles")
+    for mode, sel in (("site", ".site-row-name"), ("grid", ".s2-chip-name"), ("flow", ".site-row-name")):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": mode})
+        page.wait_for_timeout(300)
+        names = page.evaluate(f"[...window.__card.shadowRoot.querySelectorAll('{sel}')].map(e => e.textContent.trim())")
+        starts = lambda p: any(x == p or x.startswith(p + " ") for x in names)
+        t.check(not errors and starts("openWB") and starts("WP") and not starts("openwb") and not starts("wp"),
+                f"{mode}: the loadpoints carry evcc's title", json.dumps(names))
+        done(page)
 
 
 
@@ -333,6 +382,18 @@ def min_version(browser, port, t):
     err = page.locator(in_card(".plan-error"))
     t.check(not svc and err.count() == 1 and not errors, "2026.6.3: a kWh plan writes nothing to a guessed loadpoint and says so",
             json.dumps(svc)[:200] or (err.inner_text() if err.count() else ""))
+    # The note is plan state: it stays through the renders HA starts and ends
+    # when the plan is changed or another vehicle comes.
+    push_states(page)
+    t.check(err.count() == 1, "the note stays through the next render", "gone")
+    page.locator(in_card("button.plan-soc-val")).click()
+    page.locator(in_card(".slider-edit-input")).fill("30"); page.locator(in_card("[data-edit-ok]")).click()
+    page.wait_for_timeout(300)
+    t.check(err.count() == 0, "a changed target ends the note", f"{err.count()} note(s)")
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(300)
+    t.check(err.count() == 1, "saved again, the note is back", f"{err.count()} note(s)")
+    push_states(page, {"select.evcc_openwb_vehicle_name": "db:18"})
+    t.check(err.count() == 0, "another vehicle at the loadpoint ends the note", f"{err.count()} note(s)")
     done(page)
 
     page = new_page(browser, 480, 900)
@@ -351,6 +412,57 @@ def min_version(browser, port, t):
     page.wait_for_timeout(300)
     t.check("2026.6.4" not in page.locator(in_card("ha-card")).inner_text() and not errors,
             "a current ha-evcc shows no version note", "; ".join(errors)[:300])
+    done(page)
+
+    # ha-evcc answers before its entry is set up, then without the loadpoint
+    # list. A current ha-evcc is asked again until the list is there; one that
+    # never has it (2026.6.3) is not.
+    t.group("min version - loadpoint list missing at start")
+    caps_calls = lambda page: page.evaluate("window.__hass.wsCalls.filter(m => m.type === 'evcc_intg/capabilities').length")
+    retry_now  = """() => { const c = window.__card; clearTimeout(c._capsRetryTimer); c._capsRetryTimer = null;
+        c._capsRetryMs = 50; c._scheduleCapsRetry(); }"""
+    page = new_page(browser, 480, 900)
+    errors = open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, lang="en", caps_late=1)
+    page.wait_for_timeout(300)
+    t.check(page.evaluate("Object.keys(window.__card._lpIndexMap).length") == 0 and page.evaluate("!!window.__card._capsRetryTimer"),
+            "an answer without the list: no index map yet, a new probe is scheduled", "")
+    page.evaluate(retry_now); page.wait_for_timeout(400)
+    t.check(page.evaluate("window.__card._lpIndexMap.openwb") == 1 and caps_calls(page) == 2
+            and not page.evaluate("!!window.__card._capsRetryTimer") and not errors,
+            "the next probe brings the list, and the probing stops", f"{caps_calls(page)} probes, map {page.evaluate('window.__card._lpIndexMap')}")
+    done(page)
+    # A probe asked again that fails (a dropped connection) says nothing about
+    # ha-evcc: the answer held stays, no "too old" note, and the next probe is
+    # scheduled. A first probe that fails still marks ha-evcc too old (min_version).
+    page = new_page(browser, 480, 900)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, lang="en", caps_late=1)
+    page.wait_for_timeout(300)
+    # The card holds a copy of hass after every mock update: both get the patch.
+    page.evaluate("""() => { const orig = window.__hass.callWS.bind(window.__hass); let once = true;
+        const ws = m => m.type === 'evcc_intg/capabilities' && once ? (once = false, window.__capsDropped = true, Promise.reject(new Error('dropped'))) : orig(m);
+        window.__hass.callWS = ws; window.__card._hass.callWS = ws; }""")
+    # The probe now; the one it schedules waits long enough to be seen pending.
+    page.evaluate(retry_now); page.evaluate("window.__card._capsRetryMs = 60000"); page.wait_for_timeout(400)
+    t.check(page.evaluate("window.__capsDropped === true")
+            and not page.evaluate("window.__card._haEvccTooOld()") and page.evaluate("window.__card._caps.commands.length") > 0
+            and page.evaluate("!!window.__card._capsRetryTimer"),
+            "a failed probe asked again keeps the answer held and schedules the next",
+            f"tooOld {page.evaluate('window.__card._haEvccTooOld()')}, commands {page.evaluate('window.__card._caps.commands.length')}")
+    page.evaluate(retry_now); page.wait_for_timeout(400)
+    t.check(page.evaluate("window.__card._lpIndexMap.openwb") == 1 and not page.evaluate("!!window.__card._capsRetryTimer"),
+            "… and the probe after it brings the list", json.dumps(page.evaluate("window.__card._lpIndexMap")))
+    done(page)
+    page = new_page(browser, 480, 900)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, lang="en", caps_version="2026.6.3")
+    page.wait_for_timeout(300)
+    t.check(not page.evaluate("!!window.__card._capsRetryTimer") and caps_calls(page) == 1,
+            "2026.6.3, which has no list at all, is not asked again", f"{caps_calls(page)} probes")
+    # Without an entry id (registry not readable) the probe leaves entry_id
+    # out: ha-evcc takes it as an optional string, null fails its schema.
+    page.evaluate("() => { const c = window.__card; c._entryId = null; c._capsLoaded = false; c._capsLoading = null; c._loadCapabilities(); }")
+    page.wait_for_timeout(300)
+    last_probe = page.evaluate("window.__hass.wsCalls.filter(m => m.type === 'evcc_intg/capabilities').pop()")
+    t.check(last_probe is not None and "entry_id" not in last_probe, "without an entry id the probe sends no entry_id: null", json.dumps(last_probe))
     done(page)
 
 
@@ -388,6 +500,15 @@ def vehicle_mode(browser, port, t):
     calls = svc(page)
     t.check(calls and calls[-1] == {"domain": "switch", "service": "turn_on", "data": {"entity_id": "switch.evcc_ex30_repeating_plan_2"}},
             "switching a repeating plan calls switch.turn_on on the plan entity", json.dumps(calls[-1:]))
+    done(page)
+
+    # `loadpoint` belongs to the loadpoint modes; left in a vehicle card from
+    # before, it must not hide the loadpoint the vehicle is plugged into.
+    page, errors = card(config={"mode": "vehicle", "vehicle": "ex30", "loadpoint": "wp"})
+    ex30 = page.locator(block("ex30"))
+    t.check(not errors and ex30.locator(".vehicle-lp").count() == 1 and ex30.locator(".vehicle-lp").inner_text().strip() == "openWB",
+            "a leftover loadpoint option does not hide the vehicle's loadpoint",
+            f"{ex30.locator('.vehicle-lp').all_inner_texts()}; {'; '.join(errors)[:150]}")
     done(page)
 
     # The other vehicle, on a card of its own: evcc cannot reach it, so it has no
@@ -916,7 +1037,8 @@ def vehicle_mode(browser, port, t):
     done(page)
 
     page, errors = card(set={"sensor.evcc_openwb_effective_plan_time": "2030-01-04T06:00:00+00:00",
-                             "sensor.evcc_openwb_effective_plan_soc": "70", "binary_sensor.evcc_openwb_plan_active": "on"})
+                             "sensor.evcc_openwb_effective_plan_soc": "70", "binary_sensor.evcc_openwb_plan_active": "on",
+                             "sensor.evcc_openwb_vehicle_plans_time": "2030-01-04T06:00:00+00:00"})
     fold = page.locator(block("ex30")).locator('[data-vehicle-fold="plan"]')
     t.check(fold.locator(".plan-badge.active").count() == 1 and "70 %" in fold.inner_text() and ":00" in fold.inner_text(),
             "folded, the line says when, how far and that it charges by plan", fold.inner_text())
@@ -1327,13 +1449,13 @@ def lifecycle(browser, port, t):
     errors = open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]})
 
     def plan_reset_works():
-        """Mark the local plan state, fire the event, report whether it was cleared."""
+        """Mark the local plan state as edited, fire the event, report whether it follows HA again."""
         page.evaluate("""() => {
-          window.__card._planState['openwb'] = { soc: 42 };
+          window.__card._planState['openwb'] = { soc: 42, dirty: true };
           window.dispatchEvent(new CustomEvent('evcc-plan-reset', { detail: { lpName: 'openwb' } }));
         }""")
-        page.wait_for_timeout(1800)   # the handler waits 1500 ms before it cleans up
-        return page.evaluate("window.__card._planState['openwb']?.soc ?? null") != 42
+        page.wait_for_timeout(100)
+        return page.evaluate("window.__card._planState['openwb']?.dirty") is False
 
     def remount():
         page.evaluate("""() => {
@@ -1345,7 +1467,7 @@ def lifecycle(browser, port, t):
         page.wait_for_timeout(300)
         return page.evaluate("window.__whileDetached")
 
-    t.check(plan_reset_works(), "mounted: evcc-plan-reset clears the local plan state")
+    t.check(plan_reset_works(), "mounted: evcc-plan-reset lets the plan inputs follow HA again")
 
     detached = remount()
     t.check(detached["interval"] is False, "detached: the countdown interval is stopped", json.dumps(detached))
@@ -1665,7 +1787,6 @@ def interactions(browser, port, t):
     expected = {
         ".power-value":                 "sensor.evcc_openwb_charge_power",
         ".power-current":               "sensor.evcc_openwb_charge_currents_0",
-        ".vehicle-name":                "select.evcc_openwb_vehicle_name",
         '[data-live-type="soc-pct"]':   "sensor.evcc_openwb_vehicle_soc",
         ".lp-badge":                    "binary_sensor.evcc_openwb_charging",
         ".lp-remaining":                "sensor.evcc_openwb_charge_remaining_duration",
@@ -1763,6 +1884,43 @@ def interactions(browser, port, t):
             "without an answer from HA the pressed mode falls back once the mark expires", f"{before} -> {marked} -> {active()}")
     done(page)
 
+    # The same for a select, whose shown value the morph leaves alone while its
+    # markup says what it said before: once the mark is dropped (expired, the
+    # call refused), the select shows the state HA reports again, also on a card
+    # that was detached meanwhile. A late failure of an older call keeps the
+    # mark of a newer one.
+    sel_css = 'select.batt-inline-select[data-entity="select.evcc_priority_soc"]'
+    shown = lambda: page.evaluate(f"window.__card.shadowRoot.querySelector('{sel_css}').value")
+    pick  = lambda v: page.locator(in_card(sel_css)).first.select_option(v)
+    def batt_page(call_js):
+        p = new_page(browser, 480, 1600)
+        open_card(p, port, mode="battery")
+        p.evaluate("(js) => { const c = window.__card; c._expectMs = 400; c._hass.callService = new Function('return (' + js + ')')(); }", call_js)
+        return p
+    page = batt_page("() => Promise.resolve()")
+    before = shown(); pick("30"); page.wait_for_timeout(100)
+    marked = shown(); page.wait_for_timeout(700)
+    t.check(before != "30" and marked == "30" and shown() == before,
+            "a select without an answer from HA falls back once the mark expires", f"{before} -> {marked} -> {shown()}")
+    done(page)
+    page = batt_page("() => Promise.reject(new Error('refused'))")
+    before = shown(); pick("30"); page.wait_for_timeout(150)
+    t.check(shown() == before, "a refused call: the select falls back at once", f"{before} -> {shown()}")
+    done(page)
+    page = batt_page("() => Promise.resolve()")
+    before = shown(); pick("30"); page.wait_for_timeout(100)
+    page.evaluate("() => { const c = window.__card; window.__host = c.parentNode; window.__host.removeChild(c); }")
+    page.wait_for_timeout(700)
+    page.evaluate("() => window.__host.appendChild(window.__card)"); page.wait_for_timeout(300)
+    t.check(shown() == before, "the mark expired while the card was detached: mounted again, it shows HA's state", f"{before} -> {shown()}")
+    done(page)
+    page = batt_page("() => { window.__n = (window.__n || 0) + 1; return window.__n === 1 ? new Promise((_, no) => setTimeout(() => no(new Error('late')), 200)) : Promise.resolve(); }")
+    page.evaluate("() => { window.__card._expectMs = 3000; }")
+    pick("30"); page.wait_for_timeout(50); pick("40"); page.wait_for_timeout(400)
+    t.check(shown() == "40" and page.evaluate("window.__card._expected['select.evcc_priority_soc']?.value") == "40",
+            "a late failure of an older call keeps the mark of the newer one", shown())
+    done(page)
+
     # --- a focused input holds every render back ------------------------------------
     t.group("interaction - inputs hold the render")
     page = new_page(browser, 480, 1600)
@@ -1779,12 +1937,12 @@ def interactions(browser, port, t):
     page.wait_for_timeout(50)
     r2 = page.evaluate("""() => { const c = window.__card; return { pending: c._pendingRender, focused: c._inputFocused }; }""")
     t.check(not r2["pending"] and r2["focused"] is None, "blur runs the deferred render and lifts the guard", json.dumps(r2))
-    sel = page.locator(in_card("select.plan-vehicle-select")).first
+    sel = page.locator(in_card("select.vehicle-select")).first
     if sel.count():
         sel.focus()
-        r = same_after_render("select.plan-vehicle-select")
+        r = same_after_render("select.vehicle-select")
         t.check(r["same"] and r["pending"], "a focused vehicle select keeps its element through a render", json.dumps(r))
-        page.evaluate("""() => { const s = window.__card.shadowRoot.querySelector('select.plan-vehicle-select');
+        page.evaluate("""() => { const s = window.__card.shadowRoot.querySelector('select.vehicle-select');
             s.dispatchEvent(new Event('change', { bubbles: true })); }""")
         page.wait_for_timeout(700)
         t.check(page.evaluate("!window.__card._pendingRender && !window.__card._inputFocused"),
@@ -1836,6 +1994,35 @@ def interactions(browser, port, t):
     page.wait_for_timeout(300)
     t.check(page.evaluate("window.__card._planState.openwb?.time") == "2026-09-19T07:30",
             "a typed plan time survives the deferred render", str(page.evaluate("window.__card._planState.openwb?.time")))
+    done(page)
+
+    # --- the plan inputs follow HA until the user changes one --------------------
+    # ha-evcc may report a saved plan only up to a minute later (it polls evcc).
+    # The inputs neither jump back to the plan HA still reports nor stay apart
+    # from evcc once it reports the new one.
+    t.group("interaction - plan inputs follow HA")
+    push = lambda ch: page.evaluate("""(ch) => { const st = { ...window.__hass.states };
+      for (const [id, v] of Object.entries(ch)) st[id] = { ...st[id], state: v };
+      window.__hass.states = st; window.__card.hass = { ...window.__hass, states: st }; }""", ch)
+    time_in = lambda: page.locator(in_card("input.plan-time-input")).input_value()
+    soc_in  = lambda: page.evaluate("window.__card._planState.openwb?.soc")
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]})
+    push({"sensor.evcc_openwb_effective_plan_time": "2026-09-20T06:00:00+02:00", "sensor.evcc_openwb_effective_plan_soc": "60"})
+    page.wait_for_timeout(300)
+    t.check(time_in() == "2026-09-20T06:00" and soc_in() == 60,
+            "untouched inputs follow a plan that changes in evcc", f"{time_in()} {soc_in()}")
+    page.locator(in_card("input.plan-time-input")).fill("2026-09-19T09:15"); page.wait_for_timeout(200)
+    push({"sensor.evcc_openwb_effective_plan_soc": "70"}); page.wait_for_timeout(300)
+    t.check(time_in() == "2026-09-19T09:15", "a typed time is not overwritten by a change from HA", time_in())
+    page.locator(in_card("button.plan-btn.save")).click()
+    page.wait_for_timeout(2500)
+    t.check(time_in() == "2026-09-19T09:15", "saved, HA still on the old plan: the inputs keep the saved values", time_in())
+    push({"sensor.evcc_openwb_effective_plan_time": "2026-09-19T09:15:00+02:00"}); page.wait_for_timeout(300)
+    t.check(time_in() == "2026-09-19T09:15" and soc_in() == 70,
+            "HA reports the saved plan: the inputs show it", f"{time_in()} {soc_in()}")
+    push({"sensor.evcc_openwb_effective_plan_time": "2026-09-21T05:30:00+02:00"}); page.wait_for_timeout(300)
+    t.check(time_in() == "2026-09-21T05:30", "and follow HA again after the save", time_in())
     done(page)
 
     # --- the charging bar outlives the render, so its pulse just goes on --------------
@@ -2063,6 +2250,18 @@ def editor(browser, port, t):
     mount({"mode": "priority"})
     cb("loadpoints", "openwb").check()
     t.check(last().get("loadpoints") == ["openwb"], "the priority mode keeps the list of loadpoints", json.dumps(last()))
+    # A loadpoint from YAML stands for the list of one: shown checked, and the
+    # first change writes the list without it ("not both").
+    mount({"mode": "priority", "loadpoint": "wp"})
+    t.check(cb("loadpoints", "wp").is_checked() and count() == 0,
+            "a loadpoint from YAML shows checked in the priority list, without rewriting it", "")
+    cb("loadpoints", "openwb").check()
+    t.check(sorted(last().get("loadpoints") or []) == ["openwb", "wp"] and "loadpoint" not in last(),
+            "a change writes the list and drops the loadpoint", json.dumps(last()))
+    mount({"mode": "loadpoint", "loadpoint": "wp"})
+    fm("mode").select_option("vehicle"); page.wait_for_timeout(300)
+    t.check(last().get("mode") == "vehicle" and "loadpoint" not in last() and "loadpoints" not in last(),
+            "a mode without a loadpoint field drops the loadpoint of the mode before", json.dumps(last()))
     mount({"mode": "loadpoint"})
 
     # --- mode switch re-renders the form -----------------------------------------
@@ -2189,6 +2388,16 @@ def editor(browser, port, t):
             fm("vehicle").input_value())
     fm("vehicle").select_option("__unset")
     t.check("vehicle" not in last() and "vehicles" not in last(), "back to automatic drops the old list as well", json.dumps(last()))
+    # A list of two refused on a repeatplan card, moved to the vehicle mode:
+    # the list must not stay beside the vehicle picked there ("not both").
+    mount({"mode": "repeatplan", "repeating_plan_vehicles": ["ex30", "id7"]})
+    fm("mode").select_option("vehicle"); page.wait_for_timeout(300)
+    t.check(last().get("mode") == "vehicle" and "repeating_plan_vehicles" not in last(),
+            "a mode other than repeatplan drops the vehicle list", json.dumps(last()))
+    mount({"mode": "vehicle", "repeating_plan_vehicles": ["ex30", "id7"]})
+    fm("vehicle").select_option("id7")
+    t.check(last().get("vehicle") == "id7" and "repeating_plan_vehicles" not in last(),
+            "a vehicle picked beside a leftover list drops the list", json.dumps(last()))
 
     mount({"mode": "vehicle", "vehicle": "ex30", "vehicle_image_charging": "/local/ex30_c.png"})
     # Device and pictures sit in folded panels below the form, closed at first,
@@ -2314,19 +2523,40 @@ def contracts(browser, port, t):
     page.locator(in_card('button.smart-cost-clear-btn[data-entity="button.evcc_openwb_smart_feed_in_priority_limit"]')).click()
     t.check(last() == exp("button", "press", {"entity_id": "button.evcc_openwb_smart_feed_in_priority_limit"}),
             "clear feed-in limit → button.press", json.dumps(last()))
+    # An unset limit reads "unknown": "none" next to the slider, and a clear
+    # shows it at once, before HA reports the state.
+    val_of = lambda pg, ent: pg.evaluate(f"() => window.__card.shadowRoot.querySelector('input[data-entity=\"{ent}\"]')?.nextElementSibling?.textContent.trim()")
+    t.check(val_of(page, "number.evcc_openwb_smart_cost_limit") == "keine" and val_of(page, "number.evcc_openwb_smart_feed_in_priority_limit") == "keine",
+            "cleared, both limits read keine at once", f"{val_of(page, 'number.evcc_openwb_smart_cost_limit')!r} {val_of(page, 'number.evcc_openwb_smart_feed_in_priority_limit')!r}")
+    page2 = new_page(browser, 480, 1800)
+    open_card(page2, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"},
+              set={"number.evcc_openwb_smart_cost_limit": "unknown", "number.evcc_openwb_smart_feed_in_priority_limit": "unknown"})
+    t.check(val_of(page2, "number.evcc_openwb_smart_cost_limit") == "keine" and val_of(page2, "number.evcc_openwb_smart_feed_in_priority_limit") == "keine",
+            "an unset limit reads keine, not 0,0 ct", f"{val_of(page2, 'number.evcc_openwb_smart_cost_limit')!r}")
+    # Unavailable (evcc not reached) says nothing about the limit: a dash, not keine.
+    page2.evaluate("""() => { const st = { ...window.__hass.states };
+        for (const id of ['number.evcc_openwb_smart_cost_limit', 'number.evcc_openwb_smart_feed_in_priority_limit']) st[id] = { ...st[id], state: 'unavailable' };
+        window.__hass.states = st; window.__card.hass = { ...window.__hass, states: st }; }""")
+    page2.wait_for_timeout(500)
+    t.check(val_of(page2, "number.evcc_openwb_smart_cost_limit") == "–" and val_of(page2, "number.evcc_openwb_smart_feed_in_priority_limit") == "–",
+            "an unavailable limit reads a dash, not keine", f"{val_of(page2, 'number.evcc_openwb_smart_cost_limit')!r} {val_of(page2, 'number.evcc_openwb_smart_feed_in_priority_limit')!r}")
+    done(page2)
+    # page2 was a tab of the same context: page is back in front, or Chromium
+    # throttles its animation frames and a click never finds the element stable.
+    page.bring_to_front()
     page.locator(in_card('button.toggle[data-entity="switch.evcc_openwb_plan_strategy_continuous"]')).click(); page.wait_for_timeout(400)
     t.check(last() == exp("switch", "turn_on", {"entity_id": "switch.evcc_openwb_plan_strategy_continuous"}),
             "continuous charging (off) → switch.turn_on", json.dumps(last()))
     page.locator(in_card("select.plan-precondition-select")).select_option("1800"); page.wait_for_timeout(400)
     t.check(last() == exp("select", "select_option", {"entity_id": "select.evcc_openwb_plan_strategy_precondition", "option": "1800"}),
             "preconditioning → select.select_option 1800", json.dumps(last()))
-    page.locator(in_card("select.plan-vehicle-select")).select_option("db:38"); page.wait_for_timeout(400)
+    page.locator(in_card("select.vehicle-select")).select_option("db:38"); page.wait_for_timeout(400)
     t.check(last() == exp("select", "select_option", {"entity_id": "select.evcc_openwb_vehicle_name", "option": "db:38"}),
             "vehicle select → select.select_option vehicle_name=db:38", json.dumps(last()))
-    page.locator(in_card("select.plan-vehicle-select")).select_option("null"); page.wait_for_timeout(400)
+    page.locator(in_card("select.vehicle-select")).select_option("null"); page.wait_for_timeout(400)
     t.check(last() == exp("select", "select_option", {"entity_id": "select.evcc_openwb_vehicle_name", "option": "null"}),
             "vehicle select: guest vehicle → select.select_option vehicle_name=null", json.dumps(last()))
-    page.locator(in_card("select.plan-vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
+    page.locator(in_card("select.vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
 
     # plan save: vehicle db:18, soc via panel, time via the datetime-local input
     page.locator(in_card("button.plan-soc-val")).click()
@@ -2335,11 +2565,129 @@ def contracts(browser, port, t):
     page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
     t.check(last() == exp("evcc_intg", "set_vehicle_plan", {"vehicle": "db:18", "soc": 80, "startdate": "2026-09-19 07:00:00", "config_entry_id": entry}),
             "set plan → evcc_intg.set_vehicle_plan {vehicle, soc, startdate}", json.dumps(last()))
+    # The badge a save sets holds while HA still reports no plan, through the
+    # renders in between, and at most 90 s; HA's own report ends it.
+    badge_text = lambda: page.locator(in_card(".plan-badge")).inner_text().strip()
+    held = lambda: page.evaluate("window.__card._planState.openwb.badge")
+    push_states(page)
+    t.check(badge_text() == "Geplant", "after a save the badge says Geplant until HA reports", badge_text())
+    page.evaluate("window.__card._planState.openwb.badge.ts -= 91000")
+    push_states(page)
+    t.check(badge_text() == "Kein Plan" and held() is None, "90 s on, HA's report names the badge again", f"{badge_text()} {held()}")
+    push_states(page, {"sensor.evcc_openwb_effective_plan_time": "2030-01-04T07:00:00+01:00",
+                       "sensor.evcc_openwb_vehicle_plans_time": "2030-01-04T07:00:00+01:00"})
+    t.check(badge_text() == "Geplant" and held() is None, "a plan reported by HA reads Geplant", f"{badge_text()} {held()}")
+    # Saving a plan HA already reports holds no badge of its own: a plan that
+    # starts to charge reads so at once.
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
+    t.check(held() is None and badge_text() == "Geplant", "saved again, the badge stays HA's", f"{badge_text()} {held()}")
+    push_states(page, {"binary_sensor.evcc_openwb_plan_active": "on"})
+    t.check(badge_text() == "Lädt nach Plan", "saved again and the plan starts: Lädt nach Plan", badge_text())
+    # A delete holds Kein Plan while HA still reports the plan, and lets go
+    # when HA reports the change.
+    page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(400)
+    push_states(page)
+    t.check(badge_text() == "Kein Plan", "after a delete the badge says Kein Plan until HA reports", badge_text())
+    push_states(page, {"binary_sensor.evcc_openwb_plan_active": "off", "sensor.evcc_openwb_effective_plan_time": "unknown",
+                       "sensor.evcc_openwb_vehicle_plans_time": "unknown"})
+    t.check(badge_text() == "Kein Plan" and held() is None, "HA reports the delete: the badge is HA's again", f"{badge_text()} {held()}")
     done(page)
 
-    # plan delete needs an active plan → state override
+    # The 90 s end needs no render from HA: a card whose entities stand still
+    # drops the badge on its own. A badge saved later keeps its own time, and
+    # a card taken off the page meanwhile shows HA's report when it is back.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"})
+    page.evaluate("window.__card._planBadgeMs = 600")
+    page.locator(in_card("select.vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
+    page.locator(in_card("input.plan-time-input")).fill("2026-09-19T07:00"); page.wait_for_timeout(300)
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(100)
+    t.check(badge_text() == "Geplant", "a save holds Geplant", badge_text())
+    page.wait_for_timeout(800)
+    t.check(badge_text() == "Kein Plan" and held() is None, "the hold ends after its time on a card nothing renders", f"{badge_text()} {held()}")
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(350)
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
+    t.check(badge_text() == "Geplant", "the timer of an earlier save leaves a later badge alone", badge_text())
+    page.wait_for_timeout(400)
+    t.check(badge_text() == "Kein Plan", "the later badge ends on its own time", badge_text())
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(100)
+    page.evaluate("() => { const c = window.__card; window.__host = c.parentNode; window.__host.removeChild(c); }")
+    page.wait_for_timeout(800)
+    page.evaluate("() => window.__host.appendChild(window.__card)"); page.wait_for_timeout(400)
+    t.check(badge_text() == "Kein Plan" and held() is None, "the hold ended while the card was detached: mounted again, it reads Kein Plan", f"{badge_text()} {held()}")
+    done(page)
+
+    # The browser in New York, HA in Berlin (the mock's time_zone): ha-evcc reads
+    # startdate on HA's clock, so 07:00 picked in New York goes out as 13:00.
+    ctx = browser.new_context(viewport={"width": 480, "height": 1600}, timezone_id="America/New_York", locale=LOCALE)
+    page = ctx.new_page()
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"})
+    page.locator(in_card("select.vehicle-select")).select_option("db:18"); page.wait_for_timeout(400)
+    page.locator(in_card("input.plan-time-input")).fill("2030-01-04T07:00"); page.wait_for_timeout(300)
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
+    sent = last()
+    t.check(sent.get("service") == "set_vehicle_plan" and sent["data"].get("startdate") == "2030-01-04 13:00:00",
+            "browser and HA in different time zones: startdate on HA's clock (07:00 New York → 13:00 Berlin)", json.dumps(sent))
+    ctx.close()
+
+    # evcc offers plan targets from 5 to 100 % (PlanStaticSettings.vue): a plan
+    # of 10 % from evcc stands at 10, and 10 can be set.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"]},
+              set={"sensor.evcc_openwb_effective_plan_soc": "10", "sensor.evcc_openwb_effective_plan_time": "2026-09-19T07:00:00+02:00"})
+    t.check(page.locator(in_card("input.plan-soc-range")).input_value() == "10", "a plan of 10 % stands at 10 on the slider",
+            page.locator(in_card("input.plan-soc-range")).input_value())
+    page.locator(in_card("button.plan-soc-val")).click()
+    page.locator(in_card(".slider-edit-input")).fill("10"); page.locator(in_card("[data-edit-ok]")).click()
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400)
+    t.check(last().get("service") == "set_vehicle_plan" and last()["data"].get("soc") == 10,
+            "a plan target of 10 % goes out as 10", json.dumps(last()))
+    done(page)
+
+    # evcc refuses a plan in the past and ha-evcc says so only in a response the
+    # card does not read: the plan cannot be set then, like in evcc. The clock
+    # of the page stands at 2026-09-18 13:00.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"})
+    n = len(svc(page))
+    save = page.locator(in_card("button.plan-btn.save"))
+    page.locator(in_card("input.plan-time-input")).fill("2026-09-18T12:00"); page.wait_for_timeout(300)
+    t.check(save.is_disabled() and page.locator(in_card(".plan-past")).count() == 1,
+            "a target time in the past locks the plan button and says why", page.locator(in_card(".plan-block")).inner_text()[:200])
+    page.locator(in_card("input.plan-time-input")).fill("2026-09-18T14:00"); page.wait_for_timeout(300)
+    t.check(not save.is_disabled() and page.locator(in_card(".plan-past")).count() == 0,
+            "a time ahead of now unlocks it again", "")
+    page.clock.set_fixed_time("2026-09-18T15:00:00+02:00")
+    save.click(); page.wait_for_timeout(400)
+    t.check(len(svc(page)) == n and page.locator(in_card(".plan-past")).count() == 1,
+            "a time that passed while the card showed it: the click sends nothing and the note appears",
+            json.dumps(svc(page)[n:]))
+    done(page)
+
+    # The time the card fills in (tomorrow 07:00) passes on a card left open
+    # overnight: the next render fills it anew instead of locking the button.
+    # A time typed stays, with the note.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"], "charge_current_settings": "expanded"})
+    save = page.locator(in_card("button.plan-btn.save"))
+    tin = page.locator(in_card("input.plan-time-input"))
+    first = tin.input_value()
+    page.clock.set_fixed_time("2026-09-19T08:00:00+02:00")
+    push_states(page)
+    t.check(first == "2026-09-19T07:00" and tin.input_value() == "2026-09-20T07:00" and not save.is_disabled()
+            and page.locator(in_card(".plan-past")).count() == 0,
+            "a filled-in time that passed is filled anew: tomorrow 07:00, the button free", f"{first} -> {tin.input_value()}")
+    tin.fill("2026-09-19T09:00"); page.wait_for_timeout(300)
+    page.clock.set_fixed_time("2026-09-19T10:00:00+02:00")
+    push_states(page)
+    t.check(tin.input_value() == "2026-09-19T09:00" and save.is_disabled() and page.locator(in_card(".plan-past")).count() == 1,
+            "a typed time that passed stays, with the note and the button locked", tin.input_value())
+    done(page)
+
+    # plan delete needs a plan of the vehicle's own → state override
     page = new_page(browser, 480, 1400)
-    open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]}, set={"binary_sensor.evcc_openwb_plan_active": "on"})
+    open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]}, set={"binary_sensor.evcc_openwb_plan_active": "on",
+              "sensor.evcc_openwb_vehicle_plans_time": "2026-09-19T07:00:00+02:00"})
     t.check(page.locator(in_card("button.plan-btn.delete")).count() == 1, "delete button shown while a plan is active")
     page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(300)
     t.check(last() == exp("evcc_intg", "del_vehicle_plan", {"vehicle": "db:18", "config_entry_id": entry}), "delete plan → evcc_intg.del_vehicle_plan", json.dumps(last()))
@@ -2392,10 +2740,11 @@ def contracts(browser, port, t):
     # ha-evcc's "null" is no vehicle assigned: with a car plugged in that is evcc's
     # guest vehicle, named so in the header and picked in the vehicle select;
     # unplugged it reads "no vehicle" and the header carries no name.
-    picked = lambda page: page.evaluate("""(() => { const s = window.__card.shadowRoot.querySelector('select.plan-vehicle-select');
+    picked = lambda page: page.evaluate("""(() => { const s = window.__card.shadowRoot.querySelector('select.vehicle-select, select.plan-vehicle-select');
         return s ? s.value + '=' + s.selectedOptions[0].textContent.trim() : null; })()""")
-    name = lambda page: page.evaluate("""(() => { const n = window.__card.shadowRoot.querySelector('.vehicle-name');
-        return n ? n.textContent.trim() : null; })()""")
+    name = lambda page: page.evaluate("""(() => { const r = window.__card.shadowRoot, s = r.querySelector('select.vehicle-select');
+        if (s) return s.selectedOptions[0]?.textContent.trim() ?? null;
+        const n = r.querySelector('.vehicle-name'); return n ? n.textContent.trim() : null; })()""")
     page = new_page(browser, 480, 1800)
     open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"]},
               set={"select.evcc_openwb_vehicle_name": "null", "sensor.evcc_openwb_vehicle_soc": "0"})
@@ -2429,7 +2778,135 @@ def contracts(browser, port, t):
     page = new_page(browser, 480, 1800)
     open_card(page, port, config={"mode": "loadpoint", "loadpoints": ["openwb"]},
               set={"select.evcc_openwb_vehicle_name": "null", "binary_sensor.evcc_openwb_connected": "off"})
-    t.check(name(page) is None, "no car plugged in: no vehicle name in the header", repr(name(page)))
+    t.check(name(page) == "Kein Fahrzeug", "no car plugged in: the header offers the vehicles, Kein Fahrzeug picked (#221)", repr(name(page)))
+    done(page)
+
+    # #221: the vehicle is picked where it is named, as in evcc, also without
+    # the plan block. Loadpoint and compact have no second select in the plan
+    # block, the plan mode keeps its own; a heating loadpoint and a loadpoint
+    # without any vehicle in evcc show the name as before.
+    t.group("contracts - vehicle select in the header (#221)")
+    opts = lambda page: page.evaluate("""(() => { const s = window.__card.shadowRoot.querySelector('select.vehicle-select');
+        return s ? [...s.options].map(o => o.value + '=' + o.textContent.trim()) : null; })()""")
+    for mode in ("loadpoint", "compact"):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": mode, "loadpoint": "openwb", "no_plan": True})
+        got = opts(page)
+        t.check(not errors and got and len(got) == 3 and got[0] == "null=Gastfahrzeug" and got[1].startswith("db:18=")
+                and page.locator(in_card(".plan-block")).count() == 0,
+                f"{mode} with no_plan: the vehicle select sits in the header", json.dumps(got))
+        page.locator(in_card("select.vehicle-select")).select_option("db:38"); page.wait_for_timeout(400)
+        t.check(last() == exp("select", "select_option", {"entity_id": "select.evcc_openwb_vehicle_name", "option": "db:38"}),
+                f"{mode}: a pick assigns the vehicle in evcc", json.dumps(last()))
+        # The state is the new vehicle at once, the attributes still the old
+        # one's: the header must not put the old name on the new vehicle.
+        picked_name = page.locator(in_card(".vehicle-pick-name")).inner_text().strip()
+        t.check(picked_name != "EX30", f"{mode}: right after the pick the old vehicle's name is not shown", picked_name)
+        if mode == "compact":
+            tabs = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('button.compact-tab')].map(b => b.dataset.tab)")
+            t.check(tabs == ["0", "1", "3"], "compact with no_plan: no empty plan tab", json.dumps(tabs))
+            # The tab after the missing one is marked by its number, not its place.
+            page.locator(in_card('button.compact-tab[data-tab="3"]')).click(); page.wait_for_timeout(100)
+            got = page.evaluate("""(() => { const r = window.__card.shadowRoot;
+                return { active: [...r.querySelectorAll('button.compact-tab.active')].map(b => b.dataset.tab),
+                         shown: [...r.querySelectorAll('.compact-panel')].map((p, i) => p.hidden ? null : i).filter(i => i !== null) }; })()""")
+            t.check(got == {"active": ["3"], "shown": [3]}, "compact with no_plan: the session tab is marked and shown", json.dumps(got))
+        done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    t.check(page.locator(in_card(".plan-block")).count() == 1 and page.locator(in_card("select.plan-vehicle-select")).count() == 0
+            and page.locator(in_card("select.vehicle-select")).count() == 1,
+            "loadpoint with the plan block: one vehicle select, in the header", "")
+    done(page)
+    # A vehicle picked in the header after a target was typed: the same render
+    # fills the plan block with the new vehicle's targets, and one preview goes
+    # out for them, not one render later.
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    previews = lambda: [c for c in page.evaluate("window.__hass.wsCalls") if c["type"] == "evcc_intg/plan_preview"]
+    page.locator(in_card("button.plan-soc-val")).click()
+    page.locator(in_card(".slider-edit-input")).fill("55"); page.locator(in_card("[data-edit-ok]")).click()
+    page.wait_for_timeout(900)
+    n0 = len(previews())
+    got = page.evaluate("""(() => { const c = window.__card, r = c.shadowRoot, s = r.querySelector('select.vehicle-select');
+        const before = { ...c._planState.openwb };
+        s.value = 'db:38'; s.dispatchEvent(new Event('change', { bubbles: true }));
+        const st = c._planState.openwb;
+        return { before: before.dirty, vehicle: st.vehicle, dirty: st.dirty, soc: st.soc, time: st.time,
+                 input: r.querySelector('input.plan-soc-range')?.value ?? null }; })()""")
+    t.check(got["before"] is True and got["vehicle"] == "db:38" and got["dirty"] is False and got["soc"] not in (None, 55)
+            and got["time"] and got["input"] == str(got["soc"]),
+            "a vehicle picked in the header: the same render shows the new vehicle's targets", json.dumps(got))
+    page.wait_for_timeout(900)
+    new = previews()[n0:]
+    t.check(len(new) == 1 and str(new[0].get("value")) == str(got["soc"]),
+            "… and one preview goes out for them", json.dumps(new)[:300])
+    # The same by keyboard on the slider, and back to a vehicle whose target
+    # equals what the slider showed before the key: the slider follows the
+    # target the card sets, it does not keep the value typed.
+    page.locator(in_card("input.plan-soc-range")).focus(); page.keyboard.press("ArrowLeft"); page.wait_for_timeout(100)
+    typed = page.evaluate("window.__card._planState.openwb.soc")
+    got2 = page.evaluate("""(() => { const c = window.__card, r = c.shadowRoot, s = r.querySelector('select.vehicle-select');
+        s.value = 'db:18'; s.dispatchEvent(new Event('change', { bubbles: true }));
+        return { soc: c._planState.openwb.soc, input: r.querySelector('input.plan-soc-range')?.value ?? null,
+                 label: r.querySelector('button.plan-soc-val')?.textContent.trim() ?? null }; })()""")
+    t.check(typed == got["soc"] - 5 and got2["soc"] == got["soc"] and got2["input"] == str(got2["soc"])
+            and got2["label"] == f"{got2['soc']} %",
+            "a key on the plan slider, then another vehicle with the target shown before: the slider shows that target",
+            json.dumps({"typed": typed, **got2}))
+    done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"})
+    t.check(page.locator(in_card("select.plan-vehicle-select")).count() == 1, "the plan mode keeps its vehicle select", "")
+    done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "wp"})
+    t.check(page.locator(in_card("select.vehicle-select")).count() == 0, "a heating loadpoint has no vehicle to pick", "")
+    done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"},
+              attrs={"select.evcc_openwb_vehicle_name": {"options": ["null", "db:18"]}}, set={"select.evcc_openwb_vehicle_name": "db:18"})
+    t.check(page.locator(in_card("select.vehicle-select")).count() == 1, "one vehicle in evcc is enough for the select, as in evcc", "")
+    done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"},
+              attrs={"select.evcc_openwb_vehicle_name": {"options": ["null"]}})
+    t.check(page.locator(in_card("select.vehicle-select")).count() == 0, "no vehicle in evcc: nothing to pick", "")
+    done(page)
+
+    # evcc's effective plan names the next repeating plan too, which no delete
+    # service touches: delete only for a plan of the vehicle's own.
+    future = {"sensor.evcc_openwb_effective_plan_time": "2026-09-19T07:00:00+02:00", "sensor.evcc_openwb_effective_plan_soc": "80"}
+    for own, want, label in ((None, 0, "only a repeating plan: no delete button"),
+                             ("2026-09-19T07:00:00+02:00", 1, "a plan of the vehicle's own: delete")):
+        page = new_page(browser, 480, 1800)
+        st = dict(future, **({"sensor.evcc_openwb_vehicle_plans_time": own} if own else {}))
+        open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"}, set=st)
+        t.check(page.locator(in_card("button.plan-btn.delete")).count() == want and page.locator(in_card(".plan-badge")).inner_text().strip() == "Geplant",
+                label, f"{page.locator(in_card('button.plan-btn.delete')).count()} button(s)")
+        done(page)
+    # A plan of its own deleted beside a repeating plan: HA still reports the
+    # repeating one as the plan. The badge says Kein Plan until HA reports the
+    # delete, then names the repeating plan at once, not after 90 s.
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"},
+              set=dict(future, **{"sensor.evcc_openwb_vehicle_plans_time": "2026-09-19T09:00:00+02:00"}))
+    badge_text = lambda: page.locator(in_card(".plan-badge")).inner_text().strip()
+    page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(400)
+    push_states(page)
+    t.check(badge_text() == "Kein Plan", "own plan deleted: Kein Plan until HA reports", badge_text())
+    push_states(page, {"sensor.evcc_openwb_vehicle_plans_time": "unknown"})
+    t.check(badge_text() == "Geplant", "HA reports the delete, the repeating plan stays: Geplant at once", badge_text())
+    done(page)
+    # In English the preview names the weekday in English; the plan mode says
+    # "current" while the loadpoint charges.
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, lang="en")
+    page.wait_for_timeout(500)
+    marker = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.plan-preview svg text')].map(e => e.textContent).find(x => /\\d\\d:\\d\\d$/.test(x) && x.includes(','))") or ""
+    session = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.session-title')].map(e => e.textContent.trim())")
+    t.check(marker.split(",")[0] in ("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"), "the preview names the weekday in the card's language", marker)
+    t.check(any("Current" in x or "current" in x for x in session), "the plan mode says current while the loadpoint charges", json.dumps(session))
     done(page)
 
     # Deleting needs no kWh target, only the 1-based evcc loadpoint index, which the
@@ -2472,14 +2949,23 @@ def contracts(browser, port, t):
     tab("charge")
     page.locator(in_card('[data-batt-limit="charge"]')).click(); page.wait_for_timeout(300)
     t.check(last() == exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_charge_limit", "value": 0.2}),
-            "grid charging on → number.set_value with the current tariff (0.2021 → 0.2 at step 0.005)", json.dumps(last()))
+            "grid charging on → number.set_value one step below the current tariff (0.2021 → 0.2 at step 0.005)", json.dumps(last()))
     tab("discharge")
     n = len(svc(page))
     page.locator(in_card("[data-batt-discharge]")).click(); page.wait_for_timeout(400)
     calls = svc(page)[n:]
     t.check(calls == [exp("switch", "turn_on", {"entity_id": "switch.evcc_battery_grid_discharge"}),
-                      exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_discharge_limit", "value": 0.08})],
-            "grid discharging on → switch.turn_on, then the feed-in limit at the current feed-in rate", json.dumps(calls))
+                      exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_discharge_limit", "value": 0.085})],
+            "grid discharging on → switch.turn_on, then the feed-in limit one step above the feed-in rate (0.081 → 0.085)", json.dumps(calls))
+    done(page)
+    # Rounded to the nearest step, 0.2034 became 0.205: at or above the rate,
+    # where evcc charges the battery from the grid at once.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery", battery_ext=True, ws=False, set={"sensor.evcc_tariff_grid": "0.2034"})
+    tab("charge")
+    page.locator(in_card('[data-batt-limit="charge"]')).click(); page.wait_for_timeout(300)
+    t.check(last() == exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_charge_limit", "value": 0.2}),
+            "grid charging on never starts at or above the tariff (0.2034 → 0.2, not 0.205)", json.dumps(last()))
     done(page)
     page = new_page(browser, 480, 1600)
     open_card(page, port, mode="battery", battery_ext=True, set={"number.evcc_battery_grid_charge_limit": "0.21",
@@ -2667,6 +3153,32 @@ def traffic(browser, port, t):
     for i in range(1, 9): page.mouse.move(box["x"] + box["width"] * (0.75 - i * 0.06), y); page.wait_for_timeout(60)
     page.mouse.up(); page.wait_for_timeout(1500)
     t.check(count("evcc_intg/plan_preview") == p0 + 2, "slider drag over 8 positions → exactly one more plan_preview call", str(count("evcc_intg/plan_preview")))
+    # A time typed segment by segment changes the input once per segment, and
+    # each change renders (the note on a time in the past): those renders ask
+    # for nothing, the debounce asks once, for the time the input ends on.
+    previews = lambda: [c for c in page.evaluate("window.__hass.wsCalls") if c["type"] == "evcc_intg/plan_preview"]
+    n0 = len(previews())
+    inp = page.locator(in_card("input.plan-time-input"))
+    for v in ["2030-01-04T07:00", "2030-01-05T07:00", "2030-01-05T08:00", "2030-01-05T08:30"]:
+        inp.fill(v); page.wait_for_timeout(80)
+    t.check(len(previews()) == n0, "a time typed in four steps → no call while the debounce waits", str(len(previews()) - n0))
+    page.wait_for_timeout(900)
+    want = page.evaluate("new Date('2030-01-05T08:30').toISOString()")
+    got = previews()
+    t.check(len(got) == n0 + 1 and got[-1].get("timestamp") == want,
+            "… then exactly one plan_preview, for the time the input ends on", json.dumps(got[n0:])[:300])
+    # A render while the debounce waits (a hass update) asks for nothing either.
+    inp.fill("2030-01-06T09:00"); page.wait_for_timeout(50)
+    page.evaluate("() => { const c = window.__card; c._lastRenderKey = null; c._render(); }")
+    t.check(len(previews()) == n0 + 1, "a render while the debounce waits → no call", str(len(previews()) - n0))
+    page.wait_for_timeout(900)
+    t.check(len(previews()) == n0 + 2, "… the debounce asks once", str(len(previews()) - n0))
+    # Once the debounce has run, the render primes again what the cache lacks:
+    # the pending mark is gone, not left standing.
+    page.evaluate("""() => { const c = window.__card;
+      for (const k of Object.keys(c._wsCache)) if (k.startsWith('plan:')) delete c._wsCache[k];
+      c._lastRenderKey = null; c._render(); }""")
+    t.check(len(previews()) == n0 + 3, "after the debounce a render primes a missing preview again", str(len(previews()) - n0))
     done(page)
 
 
@@ -2756,6 +3268,26 @@ def discovery(browser, port, t):
         clean = bool(modes) and all(m.startswith(f"select.{own}") and (own != "evcc_" or not m.startswith("select.evcc_demo_")) for m in modes)
         t.check(clean and not errors, f"prefix evcc_ next to evcc_demo_: {label} controls its own openwb", f"{sorted(set(modes))[:4]}; {'; '.join(errors)[:120]}")
         done(page)
+
+    # Repeating plans, the vehicles the repeatplan editor offers and the entity
+    # count of the debug view: the same with the demo installation next to it.
+    probe = """() => { const c = window.__card, e = document.createElement('evcc-card-editor');
+        e.hass = window.__hass; e.setConfig({ mode: 'repeatplan' });
+        return { plans: c._discoverRepeatingPlans().map(g => g.slug).sort(), editor: e._availableVehicleSlugs,
+                 count: c._evccEntityCount('evcc_') }; }"""
+    seen = {}
+    for second in (None, {"prefix": "evcc_demo_"}):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": "repeatplan"}, second=second)
+        seen[bool(second)] = page.evaluate(probe)
+        done(page)
+    alone, beside = seen[False], seen[True]
+    t.check(alone["plans"] and beside["plans"] == alone["plans"],
+            "prefix evcc_ next to evcc_demo_: the repeatplan card finds only its own vehicles", json.dumps(beside["plans"]))
+    t.check(alone["editor"] and beside["editor"] == alone["editor"],
+            "prefix evcc_ next to evcc_demo_: the repeatplan editor offers only its own vehicles", json.dumps(beside["editor"]))
+    t.check(alone["count"] > 0 and beside["count"] == alone["count"],
+            "prefix evcc_ next to evcc_demo_: the debug view counts only its own entities", f"{alone['count']} alone, {beside['count']} beside")
 
     # An entity of someone else whose id only looks like ha-evcc's: a template
     # sensor "sensor.evcc_optimizer_1_battery_suggested_charge_power" ends in
@@ -2941,7 +3473,7 @@ def stable_height(browser, port, t):
     out = dict(rows(1))
     t.check(out.get("Einspeisung") is False and any(k.startswith("Batterie laden") for k in out),
             "exporting and charging: grid and battery among the consumers", json.dumps(out))
-    t.check(out.get("Ladepunkt") is True and any(k.startswith("openwb") and v for k, v in out.items()),
+    t.check(out.get("Ladepunkt") is True and any(k.startswith("openWB") and v for k, v in out.items()),
             "loadpoints without power stay, dimmed", json.dumps(out))
     open_card(page, port, mode="site", set=states["quiet"])
     inn = dict(rows(0))
@@ -3731,7 +4263,7 @@ def escaping(browser, port, t):
     CASES = [
         ("card title",       {"mode": "loadpoint", "loadpoints": ["openwb"], "title": TEXT}, {}, ".lp-name"),
         ("vehicle title",    {"mode": "loadpoint", "loadpoints": ["openwb"]},
-         {"attrs": {"select.evcc_openwb_vehicle_name": {"vehicle": {"name": TEXT}}}}, ".vehicle-name"),
+         {"attrs": {"select.evcc_openwb_vehicle_name": {"vehicle": {"name": TEXT}}}}, ".vehicle-pick"),
         ("charge power unit", {"mode": "loadpoint", "loadpoints": ["openwb"]},
          {"attrs": {"sensor.evcc_openwb_charge_power": {"unit_of_measurement": TEXT}}}, ".power-value"),
         # A unit per kWh is read as a currency and shown with the value (fmtPrice).
@@ -3741,7 +4273,10 @@ def escaping(browser, port, t):
          {"attrs": {"select.evcc_openwb_mode": {"loadpoint_title": TEXT}}}, ".site-table"),
         ("pv device title",  {"mode": "site"},
          {"attrs": {"sensor.evcc_pv_1_power": {"title": TEXT}}}, ".site-block"),
-        ("session names",    {"mode": "stats"}, {"wsname": TEXT}, ".stats"),
+        # The stats show no session names; their currency comes from the unit
+        # of the grid tariff (the forecast is not asked for, see _statsCurrency).
+        ("stats currency",   {"mode": "stats"},
+         {"attrs": {"sensor.evcc_tariff_grid": {"unit_of_measurement": TEXT + "/kWh"}}}, ".stats"),
         ("config dump",      {"mode": "debug", "title": TEXT}, {}, ".debug-yaml"),
         # An attribute payload: the vehicle ids become <option value="…">.
         ("vehicle option id", {"mode": "plan", "loadpoints": ["openwb"]},
@@ -4491,6 +5026,36 @@ def optimizer_mode(browser, port, t):
     call = [c for c in svc(page2) if c["domain"] == "switch"]
     t.check(call and call[-1]["service"] == "turn_on" and call[-1]["data"] == {"entity_id": "switch.evcc_optimizer"}, "its switch turns it on", json.dumps(call)[-200:])
     done(page2)
+    # evcc not reached: HA reports the switch unavailable, which says nothing
+    # about the optimizer, so the plan stays and no switch is offered.
+    page2, errors = opt_page(automatic="full", set={"switch.evcc_optimizer": "unavailable"})
+    t.check(not errors and "Der Optimizer in evcc ist ausgeschaltet." not in text(page2, ".opt-note") and page2.locator(in_card(".opt-chart")).count() == 1
+            and page2.locator(in_card("button.batt-discharge-toggle[data-entity='switch.evcc_optimizer']")).count() == 0,
+            "the optimizer switch unavailable: the plan stays, no note that it is off", str(text(page2, ".opt-note")))
+    done(page2)
+    # Switched on, the optimizer computes its first plan at once, the way the
+    # grid limits do: evcc's optimize button where ha-evcc has it, else the
+    # plan is asked for again after a few seconds. Switched off, nothing runs.
+    opt_calls = lambda p: p.evaluate("window.__hass.wsCalls.filter(m => m.type === 'evcc_intg/optimizer').length")
+    page2, errors = opt_page(automatic="disabled", battery_ext=True, optimize=True)
+    click(page2, "button.batt-discharge-toggle[data-entity='switch.evcc_optimizer']"); page2.wait_for_timeout(500)
+    calls = [(c["domain"], c["service"], c["data"].get("entity_id")) for c in svc(page2)]
+    t.check(calls[-2:] == [("switch", "turn_on", "switch.evcc_optimizer"), ("button", "press", "button.evcc_optimize")],
+            "switched on with evcc's optimize button: the button is pressed", json.dumps(calls[-3:]))
+    done(page2)
+    page2, errors = opt_page(automatic="disabled")
+    click(page2, "button.batt-discharge-toggle[data-entity='switch.evcc_optimizer']"); page2.wait_for_timeout(500)
+    n = opt_calls(page2)
+    page2.wait_for_timeout(3200)
+    t.check(opt_calls(page2) > n and not any(c["domain"] == "button" for c in svc(page2)),
+            "switched on without the button: the plan is asked for again after a few seconds, not from the cache", f"{n} -> {opt_calls(page2)}")
+    done(page2)
+    page2, errors = opt_page(automatic="full", battery_ext=True, optimize=True)
+    n = opt_calls(page2)
+    page2.evaluate("window.__card._toggleEntity('switch', 'switch.evcc_optimizer', true)"); page2.wait_for_timeout(3600)
+    t.check(not any(c["domain"] == "button" for c in svc(page2)) and opt_calls(page2) == n,
+            "switched off: no optimize run and no extra request", f"{n} -> {opt_calls(page2)}, {json.dumps(svc(page2)[-2:])}")
+    done(page2)
     t.check(page.locator(in_card(".opt-auto")).count() == 0, "without ha-evcc's select no automatic control")
 
     t.group("optimizer - legend")
@@ -4507,6 +5072,15 @@ def optimizer_mode(browser, port, t):
     t.check(page.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('.opt-bars, .opt-line')].map(e => e.dataset.series)") == ["vehicle:0", "battery:0", "battery:0", "grid"],
             "their areas and lines are gone", str(page.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('.opt-bars, .opt-line')].map(e => e.dataset.series)")))
     t.check(kw == "4 kW" and scale() == "3 kW", "the scale follows what is left", f"{kw} -> {scale()}")
+    # Nothing left below zero: the axis starts at 0, written 0, not -0.
+    page2, _ = opt_page()
+    for name in ("WP", "openWB (EX30)", "Speicher", "PV-Prognose", "Netz"):
+        page2.evaluate(f"() => [...window.__card.shadowRoot.querySelectorAll('button.opt-leg')].find(b => b.textContent.trim() === {json.dumps(name)}).click()")
+        settle(page2)
+    labels = page2.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('.opt-chart-svg text')].map(e => e.textContent.trim())")
+    t.check("0" in labels and not any(x.startswith("-0") or x.startswith("−0") for x in labels),
+            "a power lane without negative values starts its axis at 0, not -0", str(labels[:12]))
+    done(page2)
     t.check("Verbrauch" in text(page, ".opt-detail .opt-dk"), "the values under the chart keep every series")
     page.evaluate("() => { const c = window.__card; c._lastRenderKey = null; c._render(); }")
     settle(page)
@@ -4690,6 +5264,22 @@ def battery_mode(browser, port, t):
     t.check(page.locator(in_card(".batt-status")).count() == 1 and page.locator(in_card(".batt-extreme")).count() == 2
             and page.locator(in_card("button.batt-tab")).count() >= 1,
             "hide_soc_chart: status with highest/lowest and the settings tabs stay")
+    done(page)
+
+    # At the full hour the live window gets a new cache key. While the recorder
+    # answers for it, the hour before stands in: the curve must not blink away.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery")
+    soc_line = lambda: page.locator(in_card('.batt-chart-svg path[stroke="var(--evcc-blue)"]:not([stroke-dasharray])')).count()
+    before = soc_line()
+    page.evaluate("""() => {
+      const h = window.__card._hass, orig = h.callWS.bind(h);
+      h.callWS = msg => msg.type === "history/history_during_period" ? (window.__hass.wsCalls.push(msg), new Promise(() => {})) : orig(msg);
+    }""")
+    page.clock.set_fixed_time("2026-09-18T14:00:00+02:00")
+    page.evaluate("() => { const c = window.__card; c._lastRenderKey = null; c._render(); }")
+    t.check(before == 1 and soc_line() == 1 and len(hist_calls(page)) >= 2,
+            "full hour: the SoC curve stays while the new window loads", f"{before} -> {soc_line()}, {len(hist_calls(page))} requests")
     done(page)
 
     # with the optimizer: a day back to a day ahead, the forecast dashed, highest/lowest
@@ -4930,6 +5520,30 @@ def battery_mode(browser, port, t):
     hit.evaluate(tap); settle(page)
     second = [c for c in svc(page) if c["domain"] == "number"]
     t.check(len(second) == 1, "touch: the second tap on the same column writes it", str(second))
+    done(page)
+
+    # The legend notes the tapped column; after a switch to the other chart the
+    # same column number must not count as the second tap, and a chart that
+    # stops being the selector keeps no tab stop and no button roles.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery", battery_ext=True, set={"number.evcc_battery_grid_charge_limit": "0.21",
+              "switch.evcc_battery_grid_discharge": "on", "number.evcc_battery_grid_discharge_limit": "0.1"})
+    page.locator(in_card('button.batt-tab[data-batt-tab="charge"]')).click(); settle(page)
+    page.evaluate("() => { window.__hass.serviceCalls.length = 0; }")
+    page.locator(in_card(".batt-slots.pick .batt-slot")).nth(8).locator(".batt-slot-hit").evaluate(tap)
+    page.locator(in_card('button.batt-tab[data-batt-tab="discharge"]')).click(); settle(page)
+    chart = page.locator(in_card('.batt-slots.pick[data-pick-id="number.evcc_battery_grid_discharge_limit"]'))
+    t.check(chart.count() == 1 and chart.locator(".batt-slots-pick").inner_text() == "",
+            "another chart: the readout of the one before is gone", chart.locator(".batt-slots-pick").inner_text() if chart.count() else "no chart")
+    chart.locator(".batt-slot").nth(8).locator(".batt-slot-hit").evaluate(tap)
+    t.check(not [c for c in svc(page) if c["domain"] == "number"] and "ct/kWh" in chart.locator(".batt-slots-pick").inner_text(),
+            "touch: the same column in the other chart only shows its price", json.dumps(svc(page)))
+    page.locator(in_card("[data-batt-discharge]")).click(); settle(page)
+    stale = page.evaluate("""() => { const r = window.__card.shadowRoot, box = r.querySelector('.batt-slots');
+        return { tab: box?.getAttribute('tabindex') ?? null, roles: r.querySelectorAll('.batt-slots [role="button"]').length,
+                 pick: !!box?.classList.contains('pick') }; }""")
+    t.check(stale == {"tab": None, "roles": 0, "pick": False},
+            "the chart no longer picks: no tab stop and no button roles left", json.dumps(stale))
     done(page)
 
     # without a pointer: the chart is one tab stop, the arrow keys walk the
@@ -5274,6 +5888,54 @@ def battery_mode(browser, port, t):
     t.check("hausbatterie" not in line(report(page, mask=True)) and "renamed** to `sensor.…`" in line(report(page, mask=True)),
             "masked report: the new id is left out", line(report(page, mask=True)))
     done(page)
+
+    # Masked, the configuration names no loadpoint, vehicle, picture address or
+    # entity of the vehicle's integration, and a loadpoint has the same mask in
+    # the configuration and in the table.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="debug")
+    page.evaluate("""() => { window.__card._debugReturn = { mode: 'vehicle', title: 'Mein Auto', vehicle: 'ex30', vehicles: ['id7'],
+        repeating_plan_vehicles: ['EX30'], loadpoints: ['openwb', 'wp'], no_plan: ['wp'], no_pv: true, stats_exclude_loadpoints: ['wp'],
+        vehicle_image: 'https://home.example.org/ex30.png', vehicle_image_connected: '/local/ex30-plugged.png',
+        vehicle_entities: { location: 'device_tracker.volvo_ex30_standort', actions: ['button.volvo_ex30_flash'] } }; }""")
+    rep = report(page, mask=True)
+    cfg = rep.split("**Card configuration**", 1)[-1].split("```", 2)[1] if "**Card configuration**" in rep else ""
+    leaks = [w for w in ("ex30", "id7", "example.org", "volvo", "mein auto", "openwb", "wp\n", "- wp") if w in cfg.lower()]
+    t.check(cfg and not leaks, "masked report: the configuration names no loadpoint, vehicle, picture or vehicle entity",
+            f"leaks {leaks}: {cfg[:400]}")
+    t.check("vehicle: vehicle_1" in cfg and "- vehicle_2" in cfg and "repeating_plan_vehicles:\n  - vehicle_1" in cfg
+            and '"location":"device_tracker.***"' in cfg and "no_pv: true" in cfg,
+            "masked report: vehicles as vehicle_N (EX30 and ex30 alike), entity ids keep their domain, true stays", cfg[:400])
+    t.check("no_plan:\n  - lp_2" in cfg and "stats_exclude_loadpoints:\n  - lp_2" in cfg and "loadpoints:\n  - lp_1\n  - lp_2" in cfg
+            and "| `lp_2` |" in rep,
+            "masked report: one mask per loadpoint, in the configuration and the table alike", cfg[:400])
+    done(page)
+    # Without a clipboard (HA over http) the report stays in a text field to
+    # copy by hand. Field and note keep through the renders that follow, the
+    # mask toggle builds the field anew, a copy that works removes it.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="debug")
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+        value: { writeText: () => Promise.reject(new Error('no clipboard')) } })""")
+    page.locator(in_card(".debug-copy-btn")).click(); page.wait_for_timeout(300)
+    push_states(page)
+    ta = page.locator(in_card("textarea.debug-fallback-ta"))
+    toast = page.locator(in_card(".debug-toast:not([hidden])"))
+    t.check(ta.count() == 1 and ta.input_value().startswith("<details>") and "openwb" in ta.input_value() and toast.count() == 1,
+            "no clipboard: the report field and the note stay through a render", f"{ta.count()} field(s), {toast.count()} note(s)")
+    page.locator(in_card(".debug-mask-toggle")).check(); page.wait_for_timeout(200)
+    t.check(ta.count() == 1 and ta.input_value().startswith("<details>") and "openwb" not in ta.input_value(),
+            "names masked: the field holds the masked report", ta.input_value()[:200] if ta.count() else "no field")
+    page.locator(in_card(".debug-mask-toggle")).uncheck(); page.wait_for_timeout(200)
+    t.check(ta.count() == 1 and "openwb" in ta.input_value(), "unmasked again: the field names the loadpoint", f"{ta.count()} field(s)")
+    page.evaluate("""() => Object.defineProperty(navigator, 'clipboard', { configurable: true,
+        value: { writeText: () => Promise.resolve() } })""")
+    page.locator(in_card(".debug-copy-btn")).click(); page.wait_for_timeout(300)
+    t.check(ta.count() == 0 and page.locator(in_card(".debug-toast.ok:not([hidden])")).count() == 1,
+            "a copy that works removes the field and says so", f"{ta.count()} field(s)")
+    page.wait_for_timeout(3000)
+    t.check(toast.count() == 0, "the note goes after 3 s", f"{toast.count()} note(s)")
+    done(page)
     page = new_page(browser, 480, 1600)
     open_card(page, port, mode="debug", drop=["sensor.evcc_battery_soc"])
     page.evaluate("window.__card._registryRead = false; window.__card._lastRenderKey = null; window.__card._render()")
@@ -5513,6 +6175,15 @@ def forecast_mode(browser, port, t):
     page, _ = fc_page(config={"mode": "loadpoint"})
     t.check(kinds(page) == [], "a mode without a forecast asks for none", str(kinds(page)))
     done(page)
+    # The currency of the stats and the optimizer comes from the cache or the
+    # unit of the tariff sensor: a request would put the grid tariff into
+    # ha-evcc's refresh for good.
+    for mode in ("stats", "optimizer"):
+        page, errors = fc_page(config={"mode": mode}, optimizer="plan", battery_ext=True)
+        shown = " ".join(page.evaluate("window.__card.shadowRoot.textContent").split())
+        t.check(not errors and kinds(page) == [] and "€" in shown,
+                f"the {mode} mode shows € and asks for no tariff", f"{kinds(page)} {shown[:120]} {errors}")
+        done(page)
     page, _ = fc_page(config={"mode": "forecast", "sections": []})
     t.check(text(page, ".opt-note") == ["Für die Vorhersage ist kein Bereich ausgewählt."], "an empty list says so", str(text(page, ".opt-note")))
     done(page)

@@ -180,6 +180,7 @@ export const disabledEntities = {
     this._fresh("[data-open-disabled]").forEach(btn => {
       btn.addEventListener("click", () => {
         this._debugReturn = this._config;
+        this._debugCopy   = null;
         this._config = { ...this._config, mode: "debug" };
         this._lastRenderKey = null;
         this._render();
@@ -190,6 +191,7 @@ export const disabledEntities = {
       btn.addEventListener("click", () => {
         this._config = this._debugReturn || this._config;
         this._debugReturn = null;
+        this._debugCopy   = null;
         this._lastRenderKey = null;
         this._render();
       });
