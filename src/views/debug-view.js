@@ -165,6 +165,14 @@ export const debugView = {
     return out.join("\n");
   },
 
+  // The names discoverEntities() files under meters, without the vehicles:
+  // their repeating plan switches end like loadpoint features, but a vehicle
+  // is no orphan, the vehicle mode finds it (discoverVehicles).
+  _orphanGroups(meters, prefix) {
+    const vehicles = this._hass ? discoverVehicles(this._hass, prefix) : {};
+    return Object.keys(meters || {}).filter(name => !vehicles[name]);
+  },
+
   _renderDebugBlock(loadpoints, site, meters) {
     this._prefetchDebugProbes();
     const prefix    = this._getPrefix();
@@ -181,7 +189,7 @@ export const debugView = {
     const coreSite = this._coreSiteSuffixes();
 
     const lpNames    = Object.keys(loadpoints || {});
-    const meterNames = Object.keys(meters || {});
+    const meterNames = this._orphanGroups(meters, prefix);
     const loadedLocales = Object.keys(this._translations || {});
 
     const expectedSite = this._filterIndexedExpected(allSite, site || {});
@@ -371,7 +379,7 @@ ${this._renderDisabledSection()}
     const coreSite = this._coreSiteSuffixes();
 
     const lpNames    = Object.keys(loadpoints);
-    const meterNames = Object.keys(meters);
+    const meterNames = this._orphanGroups(meters, prefix);
     const meterMask = Object.fromEntries(meterNames.map((n, i) => [n, `meter_${i+1}`]));
     const masks     = this._debugMasks();
     const dispLp    = n => maskNames ? masks.lp(n) : n;

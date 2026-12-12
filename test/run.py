@@ -6389,6 +6389,17 @@ def debug_view(browser, port, t):
             "a new configuration ends the way back and the note", rep.split("**Card configuration**")[-1][:120])
     done(page)
 
+    t.group("debug - orphans and loadpoints")
+    page = new_page(browser, 480, 1800)
+    errors = open_card(page, port, mode="debug", set={"binary_sensor.evcc_wp_disabled_in_config": "on"})
+    orphans = page.evaluate("""() => [...window.__card.shadowRoot.querySelectorAll('.debug-list li')]
+      .filter(li => li.querySelector('.debug-pill.warn')).map(li => li.querySelector('code').textContent)""")
+    t.check(not errors and "ex30" not in orphans and "id7" not in orphans, "the vehicles are no orphans", str(orphans))
+    rep = page.evaluate("window.__card._buildDebugReport(false)")
+    meters = rep.split("**Meters / orphan groups**", 1)[-1].split("**", 1)[0]
+    t.check("ex30" not in meters and "id7" not in meters, "the report lists no vehicle as an orphan", meters[:200])
+    done(page)
+
 
 GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
