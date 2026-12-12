@@ -4075,6 +4075,12 @@ def editor_instances(browser, port, t):
     mount(page, {"mode": "loadpoint", "prefix": "evcc_demo_"})
     t.check(page.evaluate("document.querySelector('evcc-card-editor').shadowRoot.querySelector('ha-form [data-name=prefix]').value") == "evcc_demo_",
             "a configured prefix is preselected")
+    # The loadpoints the statistics leave out are names of the old instance too.
+    mount(page, {"mode": "stats", "stats_exclude_loadpoints": ["wp"]})
+    sel.select_option("evcc_demo_"); page.wait_for_timeout(200)
+    got = last(page)
+    t.check(got.get("prefix") == "evcc_demo_" and "stats_exclude_loadpoints" not in got and got.get("mode") == "stats",
+            "an instance switch clears the loadpoints the statistics leave out", json.dumps(got))
     done(page)
 
 
