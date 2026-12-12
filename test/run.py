@@ -5432,6 +5432,22 @@ def battery_mode(browser, port, t):
     t.check(before == 1 and soc_line() == 1 and len(hist_calls(page)) >= 2,
             "full hour: the SoC curve stays while the new window loads", f"{before} -> {soc_line()}, {len(hist_calls(page))} requests")
     done(page)
+    # A window paged back moves with the clock too: at the full hour it stays
+    # as well, not empty until the recorder answers.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery")
+    page.locator(in_card('button.batt-step[data-batt-step="-1"]')).click(); settle(page)
+    page.wait_for_timeout(300); settle(page)
+    soc_line = lambda: page.locator(in_card('.batt-chart-svg path[stroke="var(--evcc-blue)"]:not([stroke-dasharray])')).count()
+    before = soc_line()
+    page.evaluate("""() => {
+      const h = window.__card._hass, orig = h.callWS.bind(h);
+      h.callWS = msg => msg.type === "history/history_during_period" ? (window.__hass.wsCalls.push(msg), new Promise(() => {})) : orig(msg);
+    }""")
+    page.clock.set_fixed_time("2026-09-18T14:00:00+02:00")
+    page.evaluate("() => { const c = window.__card; c._lastRenderKey = null; c._render(); }")
+    t.check(before == 1 and soc_line() == 1, "full hour, a day back: the SoC curve stays while the new window loads", f"{before} -> {soc_line()}")
+    done(page)
 
     # with the optimizer: a day back to a day ahead, the forecast dashed, highest/lowest
     page = new_page(browser, 480, 1600)
