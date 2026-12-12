@@ -486,11 +486,10 @@ export const HIDEABLE_SETTINGS = [
 ];
 
 // The sliders `slider_steps` can set a step for, with the label keys of the
-// card. ha-evcc provides min and max current as selects, whose slider walks the
-// option list, so a step does not apply to them.
+// card. ha-evcc provides min and max current and the vehicle's min SoC as
+// selects, whose slider walks the option list, so a step does not apply to them.
 export const SLIDER_STEP_KEYS = [
   ["limit_soc",                    "targetSoc"],
-  ["min_soc",                      "minSoc"],
   ["priority",                     "priority"],
   ["smart_cost_limit",             "smartCostLimitPrice"],
   ["smart_feed_in_priority_limit", "feedInPriorityLimit"],

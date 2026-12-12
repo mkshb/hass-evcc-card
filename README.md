@@ -310,7 +310,7 @@ Every slider in the card (target SoC, min SoC, current limits, battery boost, so
     limit_soc: 5
   ```
 
-  The key is the ha-evcc feature name and has to match it exactly: `limit_soc` steers the target SoC and nothing else, `soc` steers nothing at all. `slider_steps` applies to settings ha-evcc provides as a `number` entity. The current limits and, depending on the ha-evcc version, min SoC and target SoC come as a `select`; their sliders walk the option list, so a step configured for them has no effect and the card says so in the browser console.
+  The key is the ha-evcc feature name and has to match it exactly: `limit_soc` steers the target SoC and nothing else, `soc` steers nothing at all. `slider_steps` applies to settings ha-evcc provides as a `number` entity. The current limits, the min SoC and, depending on the ha-evcc version, the target SoC come as a `select`; their sliders walk the option list, so a step configured for them has no effect and the card says so in the browser console.
 
 - **Hide settings** - settings you never touch can be removed from the card with `hide_settings` (also available in the visual editor). The list applies to every charge point on the card; use a card per charge point (`loadpoint`) if charge points need different sets. When everything in the charge settings section is hidden, the section and its gear button disappear:
 

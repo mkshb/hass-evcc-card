@@ -2267,8 +2267,9 @@ def editor(browser, port, t):
     # --- mode switch re-renders the form -----------------------------------------
     # --- advanced: slider steps, folded away ---------------------------------------
     t.check(fld('ha-form details[data-section="slider_steps"]').count() == 1
-            and fld('ha-form details[data-section="slider_steps"] [data-name^="slider_steps."]').count() == 5,
-            "the advanced section holds a step field per number slider", "")
+            and fld('ha-form details[data-section="slider_steps"] [data-name^="slider_steps."]').count() == 4
+            and fm("slider_steps.min_soc").count() == 0,
+            "the advanced section holds a step field per number slider, none for the min SoC select", "")
     fld('ha-form details[data-section="slider_steps"] summary').click()
     before = count()
     fm("slider_steps.smart_cost_limit").fill("0")
@@ -2284,8 +2285,8 @@ def editor(browser, port, t):
     mount({"mode": "loadpoint", "slider_steps": {"limit_soc": 5, "max_current": 2}})
     t.check(fm("slider_steps.limit_soc").input_value() == "5" and count() == 0, "a configured step shows in its field", fm("slider_steps.limit_soc").input_value())
     fld('ha-form details[data-section="slider_steps"] summary').click()
-    fm("slider_steps.min_soc").fill("10")
-    t.check(last().get("slider_steps") == {"max_current": 2, "limit_soc": 5, "min_soc": 10},
+    fm("slider_steps.priority").fill("2")
+    t.check(last().get("slider_steps") == {"max_current": 2, "limit_soc": 5, "priority": 2},
             "a key without a field in the editor stays in the map", json.dumps(last()))
 
     # --- mode switch re-renders the form -----------------------------------------
