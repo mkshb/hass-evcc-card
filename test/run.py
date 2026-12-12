@@ -3228,6 +3228,32 @@ def priority_dnd(browser, port, t):
     calls = {c["data"]["entity_id"]: c["data"]["value"] for c in svc(page) if c["domain"] == "number"}
     t.check(calls == {"number.evcc_wp_priority": 1, "number.evcc_openwb_priority": 0}, "apply → number.set_value wp=1, openwb=0", json.dumps(calls))
     t.check(not errors, "no console errors during drag", "; ".join(errors)[:200])
+    marked = lambda: page.locator(in_card(".priority-target.changed")).count()
+    applyOff = lambda: page.locator(in_card("[data-priority-apply]")).is_disabled()
+    t.check(marked() == 0 and applyOff(), "the applied values read as current while HA has not answered", f"{marked()} marked")
+    push_states(page, {"number.evcc_wp_priority": "1", "number.evcc_openwb_priority": "0"}); settle(page)
+    t.check(marked() == 0 and applyOff() and order() == ["wp", "openwb"], "HA confirms them: nothing marked, the order stays", f"{marked()} marked {order()}")
+    # A later change in evcc is a change against the order on the card, also
+    # when it brings back a value applied before.
+    push_states(page, {"number.evcc_wp_priority": "0"}); settle(page)
+    t.check(marked() == 1 and not applyOff(), "a priority changed in evcc afterwards shows as a change", f"{marked()} marked")
+    done(page)
+
+    # A value evcc does not take: HA never reports it, the note runs out and
+    # the row shows the change again, ready to apply once more.
+    t.group("priority - applied value that never arrives")
+    page = new_page(browser, 480, 700)
+    errors = open_card(page, port, mode="priority")
+    page.evaluate("""() => { const c = window.__card; c._expectMs = 400;
+      // HA takes the call, evcc never reports the value: nothing comes back.
+      c._hass.callService = (domain, service, data) => { window.__hass.serviceCalls.push({ domain, service, data }); return Promise.resolve(); };
+      c._priorityDraft.order = ['wp', 'openwb']; c._lastRenderKey = null; c._render(); }""")
+    settle(page)
+    t.check(marked() == 2 and not applyOff(), "a new order marks both rows", f"{marked()} marked")
+    page.locator(in_card("[data-priority-apply]")).click(); page.wait_for_timeout(100)
+    t.check(marked() == 0 and applyOff(), "applied: nothing marked", f"{marked()} marked")
+    page.wait_for_timeout(700); settle(page)
+    t.check(marked() == 2 and not applyOff() and not errors, "without an answer from HA both rows are marked again", f"{marked()} marked {'; '.join(errors)[:120]}")
     done(page)
 
 
