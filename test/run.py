@@ -864,7 +864,10 @@ def vehicle_mode(browser, port, t):
     # Home Assistant changes the token of the picture's address every few
     # minutes: the height is kept under the address without it, one entry
     # that the next token finds again.
-    page.wait_for_timeout(300)
+    try:
+        page.wait_for_function("Object.keys(JSON.parse(localStorage.getItem('evcc-card-vehicle-picture') || '{}')).length > 0", timeout=5000)
+    except Exception:
+        pass
     kept = page.evaluate("JSON.parse(localStorage.getItem('evcc-card-vehicle-picture') || '{}')")
     page.evaluate("""() => { const h = window.__hass, id = 'image.volvo_ex30_bild';
         h.states = { ...h.states, [id]: { ...h.states[id], attributes: { entity_picture: '/test/fixtures/car.png?token=xyz' } } };
@@ -926,7 +929,13 @@ def vehicle_mode(browser, port, t):
     page.evaluate(set_states, NOT_CHARGING); settle(page)
     t.check(src(page) == "/test/fixtures/ex30_off.png?authSig=mock" and page.evaluate(resolves) == 2,
             "charging stops: the picture at the charge point at once, without a new request", f"{src(page)}, {page.evaluate(resolves)} request(s)")
-    page.wait_for_timeout(300)
+    # Each picture is measured once it has loaded, which under load takes longer
+    # than any fixed pause: wait for both heights, up to five seconds.
+    try:
+        page.wait_for_function("""([a, b]) => { const k = JSON.parse(localStorage.getItem('evcc-card-vehicle-picture') || '{}');
+            return k[a]?.height > 0 && k[b]?.height > 0; }""", arg=[M_CHARGING, M_AT_LP], timeout=5000)
+    except Exception:
+        pass
     kept = page.evaluate("JSON.parse(localStorage.getItem('evcc-card-vehicle-picture') || '{}')")
     t.check(kept.get(M_CHARGING, {}).get("height", 0) > 0 and kept.get(M_AT_LP, {}).get("height", 0) > 0 and not errors,
             "each picture keeps the height it took", json.dumps({k: v.get("height") for k, v in kept.items()}))
