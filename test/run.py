@@ -5401,6 +5401,22 @@ def battery_mode(browser, port, t):
             "hide_soc_chart: status with highest/lowest and the settings tabs stay")
     done(page)
 
+    # A window in the past: the recorder lists changes only, the last one
+    # holds to the end of the window, so the line runs there, not to the
+    # moment of that change.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery")
+    end = page.evaluate("""() => { const c = window.__card, H = 3600e3;
+      c._battHistOffset = -1;
+      const win = c._battWindow(false);
+      c._battHistCache[`sensor.evcc_battery_soc|${Math.floor(win.start / H)}`] = { ts: Date.now(), end: win.end,
+        points: [{ t: win.start + H, v: 40 }, { t: win.end - 6 * H, v: 55 }] };
+      c._lastRenderKey = null; c._render();
+      const pts = c._battLast.points;
+      return { last: pts[pts.length - 1], end: win.end }; }""")
+    t.check(end["last"] == {"t": end["end"], "v": 55}, "a past window: the last state holds to its end", json.dumps(end))
+    done(page)
+
     # At the full hour the live window gets a new cache key. While the recorder
     # answers for it, the hour before stands in: the curve must not blink away.
     page = new_page(browser, 480, 1600)

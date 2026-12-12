@@ -489,9 +489,13 @@ export const batteryView = {
     const before = hist ? hist.filter(p => p.t < win.start).pop() : null;
     let points = before ? [{ t: win.start, v: before.v }, ...inWin] : inWin;
     // The live state closes the line at "now"; the recorder may lag behind.
+    // A window in the past ends with the state that held at its end: the
+    // recorder only lists changes, the last one inside the window holds on.
     if (win.offset === 0) {
       const live = parseFloat(stateVal(this._hass, site.battery_soc));
       if (!isNaN(live)) points.push({ t: win.now, v: live });
+    } else if (points.length && points[points.length - 1].t < histEnd) {
+      points.push({ t: histEnd, v: points[points.length - 1].v });
     }
     // The forecast continues from there; the slot that is running already is
     // covered by the live value.
