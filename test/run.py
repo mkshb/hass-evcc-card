@@ -5417,6 +5417,20 @@ def battery_mode(browser, port, t):
             "a full cache drops the windows fetched longest ago and keeps the one reaching now", json.dumps(got))
     done(page)
 
+    # Charging and discharging both due: evcc charges (core/site_battery.go),
+    # so the future discharge band gives way where the charge band lies.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery", battery_ext=True, set={"switch.evcc_battery_grid_discharge": "on",
+              "number.evcc_battery_grid_charge_limit": "0.2", "number.evcc_battery_grid_discharge_limit": "0.1"})
+    bands = page.evaluate("""() => { const c = window.__card, H = 3600e3, now = Date.now();
+      const r = (h0, h1, v) => ({ start: new Date(now + h0 * H).toISOString(), end: new Date(now + h1 * H).toISOString(), value: v });
+      const rates = { planner: [r(1, 3, 0.15), r(3, 6, 0.3)], feedin: [r(2, 5, 0.12)] };
+      c._wsForecast = kind => rates[kind] ? { data: { rates: rates[kind] } } : null;
+      return c._battGridBands(c._cachedEntities.site, { start: now - 24 * H, end: now + 24 * H, now })
+        .filter(b => b.future).map(b => [b.kind, (b.s - now) / H, (b.e - now) / H]); }""")
+    t.check(sorted(bands) == [["charge", 1, 3], ["discharge", 3, 5]], "the discharge band gives way where the charge band lies", json.dumps(bands))
+    done(page)
+
     # A window in the past: the recorder lists changes only, the last one
     # holds to the end of the window, so the line runs there, not to the
     # moment of that change.
@@ -5799,12 +5813,25 @@ def battery_mode(browser, port, t):
     got = bands(page)
     t.check(not errors, "bands: renders without errors", "; ".join(errors)[:200])
     t.check("batt-band charge" in got and "batt-band discharge" in got, "the past: grid charging and discharging from the recorder", json.dumps(sorted(set(got))))
-    t.check("batt-band charge future" in got and "batt-band discharge future" in got, "the future: the slots that meet the limits", json.dumps(sorted(set(got))))
+    # The flat fixture tariff (20.21 ct) lies under the charge limit all day:
+    # charging is due throughout, and evcc charges rather than discharges.
+    t.check("batt-band charge future" in got and "batt-band discharge future" not in got,
+            "the future: the slots that meet the charge limit, discharging gives way to them", json.dumps(sorted(set(got))))
     legend = page.locator(in_card(".batt-band-legend")).inner_text()
     t.check("Netzladen" in legend and "Netzentladen" in legend, "a legend names both", legend)
     curve = page.locator(in_card(".batt-chart svg > *")).evaluate_all("els => els.findIndex(e => e.tagName === 'path')")
     first_band = page.locator(in_card(".batt-chart svg > *")).evaluate_all("els => els.findIndex(e => e.classList.contains('batt-band'))")
     t.check(0 <= first_band < curve, "the bands lie behind the curve", f"{first_band} {curve}")
+    done(page)
+    # a charge limit under the tariff: nothing to charge, the feed-in slots
+    # over the discharge limit lie ahead
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery", battery_ext=True, optimizer=True,
+              set={"number.evcc_battery_grid_charge_limit": "0.19", "switch.evcc_battery_grid_discharge": "on",
+                   "number.evcc_battery_grid_discharge_limit": "0.09"})
+    got = bands(page)
+    t.check("batt-band discharge future" in got and "batt-band charge future" not in got,
+            "the future: the slots that meet the discharge limit", json.dumps(sorted(set(got))))
     done(page)
 
     # without a limit and with discharging not allowed nothing lies ahead;

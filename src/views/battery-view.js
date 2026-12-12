@@ -478,6 +478,18 @@ export const batteryView = {
       if (isOn(this._hass, site.battery_grid_discharge)) {
         future("discharge", "feedin", site.battery_grid_discharge_limit, (v, limit) => v >= limit);
       }
+      // Both at once: evcc charges, "to avoid buying and immediately selling"
+      // (core/site_battery.go), so a future discharge band gives way where a
+      // future charge band lies.
+      const charge = bands.filter(b => b.future && b.kind === "charge");
+      for (const d of bands.filter(b => b.future && b.kind === "discharge")) {
+        let parts = [{ s: d.s, e: d.e }];
+        for (const c of charge) {
+          parts = parts.flatMap(p => c.e <= p.s || c.s >= p.e ? [p]
+            : [{ s: p.s, e: c.s }, { s: c.e, e: p.e }].filter(q => q.e > q.s));
+        }
+        bands.splice(bands.indexOf(d), 1, ...parts.map(p => ({ ...d, ...p })));
+      }
     }
     return bands.filter(b => b.e > win.start && b.s < win.end);
   },
