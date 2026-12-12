@@ -307,6 +307,24 @@ def render_smoke(browser, port, t):
     t.check(len(rows) == 1 and rows[0].endswith(" kWh") and rows[0] != "0,0 kWh" and rows[0] != "0.0 kWh", "a counter with a value shows it in kWh", str(rows))
     done(page)
 
+    # The range, the current and the SoC limits of a loadpoint without a
+    # number: a dash for the range and the current, no marker at NaN.
+    t.group("render - loadpoint values without a number")
+    page = new_page(browser, 480, 1800)
+    gone = {"sensor.evcc_openwb_vehicle_range": "unavailable", "sensor.evcc_openwb_charge_current": "unavailable",
+            "number.evcc_openwb_limit_soc": "unavailable", "select.evcc_openwb_min_soc": "unavailable"}
+    # without the phase currents, so the offered current shows
+    errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"}, set=gone,
+                       drop=[f"sensor.evcc_openwb_charge_currents_{i}" for i in range(3)])
+    got = page.evaluate("""() => { const r = window.__card.shadowRoot;
+      return { range: r.querySelector('[data-more-info="sensor.evcc_openwb_vehicle_range"]')?.textContent.trim() ?? null,
+               current: r.querySelector('.power-current')?.textContent.trim() ?? null,
+               markers: [...r.querySelectorAll('.soc-min-marker, .soc-limit-marker')].map(m => m.getAttribute('style')),
+               nan: /NaN|unavailable/.test(r.textContent) || /NaN/.test(r.innerHTML) }; }""")
+    t.check(not errors and got["range"] == "– km" and got["current"] == "– A" and not got["markers"] and not got["nan"],
+            "a dash for range and current, no limit marker, no NaN anywhere", f"{got} {errors}")
+    done(page)
+
     # The loadpoints are named with evcc's title wherever a mode lists them
     # (_loadpointTitle), not with the slug of their entity ids.
     t.group("render - loadpoint titles")

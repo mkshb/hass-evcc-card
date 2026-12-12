@@ -505,14 +505,16 @@ export const loadpointView = {
     const socBased = this._socBasedCharging(ents);
     const socV  = numVal(this._hass, ents.vehicle_soc);
     const soc   = socBased && ents.vehicle_soc ? socV ?? 0 : null;
-    const range = socBased && ents.vehicle_range
-      ? Math.round(parseFloat(stateVal(this._hass, ents.vehicle_range))) : null;
+    // A value without a number reads as a dash (NaN km before), a limit
+    // without one draws no marker.
+    const rangeV = socBased && ents.vehicle_range ? numVal(this._hass, ents.vehicle_range) : null;
+    const range  = socBased && ents.vehicle_range ? (rangeV === null ? "–" : Math.round(rangeV)) : null;
     const kwh     = id => { const v = id ? parseFloat(stateVal(this._hass, id)) : NaN; return v > 0 ? v : 0; };
     const charged = socBased ? null : kwh(ents.charged_energy || ents.session_energy);
     const energyLimit = kwh(ents.limit_energy);
     const energyMax   = Math.max(kwh(ents.plan_energy), energyLimit, charged ?? 0);
-    const limit  = ents.limit_soc ? parseFloat(stateVal(this._hass, ents.limit_soc))  : null;
-    const minSoc = ents.min_soc   ? parseFloat(stateVal(this._hass, ents.min_soc))    : null;
+    const limit  = ents.limit_soc ? numVal(this._hass, ents.limit_soc) : null;
+    const minSoc = ents.min_soc   ? numVal(this._hass, ents.min_soc)   : null;
     const vehLimit = this._vehicleLimit(ents);
     const fillBg  = soc !== null ? socFillGradient(soc, minSoc ?? 0, limit ?? 100) : "var(--evcc-blue)";
     const trackBg = socTrackBg(minSoc ?? 0, limit ?? 100);
@@ -598,9 +600,10 @@ export const loadpointView = {
         })
       : null;
 
-    // Fallback: offeredCurrent (without phase current sensors)
+    // Fallback: offeredCurrent (without phase current sensors); without a
+    // number a dash, not "unavailable A".
     const current = !hasPhaseCurrents && ents.charge_current
-      ? stateVal(this._hass, ents.charge_current) : null;
+      ? (numVal(this._hass, ents.charge_current) === null ? "–" : stateVal(this._hass, ents.charge_current)) : null;
 
     // Phasen-Label nur wenn keine Einzelwerte sichtbar
     const phases = !hasPhaseCurrents && ents.phases_active
