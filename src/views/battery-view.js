@@ -999,7 +999,8 @@ export const batteryView = {
     let v = typeof rate?.value === "number" ? rate.value : parseFloat(stateVal(this._hass, sensor));
     const min  = attr(this._hass, limitId, "min") ?? 0;
     const max  = attr(this._hass, limitId, "max") ?? 1;
-    const step = attr(this._hass, limitId, "step") ?? 0.005;
+    // The step the slider walks, `slider_steps` included, so the start sits on it.
+    const step = this._sliderStepOverride(limitId) ?? attr(this._hass, limitId, "step") ?? 0.005;
     if (isNaN(v)) v = Math.max(min, 0);
     else {
       const n = v / step;

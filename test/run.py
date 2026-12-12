@@ -3067,6 +3067,21 @@ def contracts(browser, port, t):
     t.check(last() == exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_charge_limit", "value": 0.2}),
             "grid charging on never starts at or above the tariff (0.2034 → 0.2, not 0.205)", json.dumps(last()))
     done(page)
+    # A step set in slider_steps is the step the slider walks: the start sits on it.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "battery", "slider_steps": {"battery_grid_charge_limit": 0.02}}, battery_ext=True)
+    tab("charge")
+    page.locator(in_card('[data-batt-limit="charge"]')).click(); page.wait_for_timeout(300)
+    t.check(last() == exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_charge_limit", "value": 0.2}),
+            "with slider_steps 0.02: one step of 0.02 below the tariff (0.2021 → 0.2)", json.dumps(last()))
+    done(page)
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "battery", "slider_steps": {"battery_grid_charge_limit": 0.03}}, battery_ext=True)
+    tab("charge")
+    page.locator(in_card('[data-batt-limit="charge"]')).click(); page.wait_for_timeout(300)
+    t.check(last() == exp("number", "set_value", {"entity_id": "number.evcc_battery_grid_charge_limit", "value": 0.18}),
+            "with slider_steps 0.03: on the slider's grid below the tariff (0.2021 → 0.18, not 0.2)", json.dumps(last()))
+    done(page)
     page = new_page(browser, 480, 1600)
     open_card(page, port, mode="battery", battery_ext=True, set={"number.evcc_battery_grid_charge_limit": "0.21",
               "switch.evcc_battery_grid_discharge": "on", "number.evcc_battery_grid_discharge_limit": "0.1"})
