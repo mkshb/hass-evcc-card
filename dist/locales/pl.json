@@ -413,6 +413,7 @@
   "debugFound": "Znaleziono",
   "debugLoaded": "Załadowane",
   "debugEntities": "encji",
+  "debugLpDisabled": "wyłączony w evcc",
   "debugOrphan": "sierota",
   "debugOrphanHint": "Wygląda jak loadpoint, ale brak encji `charge_power` — zwykle licznik lub urządzenie o niestandardowej nazwie.",
   "debugRequired": "Wymagane encje dla trybu",

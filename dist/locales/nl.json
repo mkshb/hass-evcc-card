@@ -413,6 +413,7 @@
   "debugFound": "Gevonden",
   "debugLoaded": "Geladen",
   "debugEntities": "entiteiten",
+  "debugLpDisabled": "uitgeschakeld in evcc",
   "debugOrphan": "wees",
   "debugOrphanHint": "Lijkt op een loadpoint maar zonder `charge_power`-entiteit — meestal een meter of apparaat met afwijkende naam.",
   "debugRequired": "Vereiste entiteiten per modus",

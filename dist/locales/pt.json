@@ -413,6 +413,7 @@
   "debugFound": "Encontrado",
   "debugLoaded": "Carregado",
   "debugEntities": "entidades",
+  "debugLpDisabled": "desativado no evcc",
   "debugOrphan": "órfão",
   "debugOrphanHint": "Parece um loadpoint mas sem a entidade `charge_power` — normalmente um medidor ou dispositivo com nome não-padrão.",
   "debugRequired": "Entidades obrigatórias por modo",

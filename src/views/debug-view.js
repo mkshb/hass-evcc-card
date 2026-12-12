@@ -1,5 +1,5 @@
 import { EVCC_CARD_VERSION, FEATURES, HA_EVCC_MIN_VERSION, MODE_REQUIRED } from "../core/constants.js";
-import { discoverEntities, discoverVehicles, disabledCardEntities, installedPrefixes } from "../core/entity-discovery.js";
+import { discoverEntities, discoverVehicles, disabledCardEntities, installedPrefixes, isLoadpointDisabled } from "../core/entity-discovery.js";
 import { escHtml } from "../utils/html.js";
 
 // Config keys that hold loadpoint or vehicle names, masked in the debug report.
@@ -202,6 +202,17 @@ export const debugView = {
       ? `<div class="debug-empty">—</div>`
       : `<ul class="debug-list">${lpNames.map(name => {
           const ents     = loadpoints[name];
+          // Disabled in evcc's configuration, ha-evcc keeps only its marker:
+          // nothing is missing, there is nothing to count.
+          if (isLoadpointDisabled(this._hass, ents)) {
+            return `
+            <li>
+              <div class="debug-list-head">
+                <code>${escHtml(name)}</code>
+                ${pill("info", this._t("debugLpDisabled"))}
+              </div>
+            </li>`;
+          }
           const expected = this._filterIndexedExpected(allLp, ents);
           const split    = this._splitCoreOptional(expected, ents, coreLp);
           const coreTone = split.missingCore.length === 0 ? "ok" : "err";
@@ -456,6 +467,10 @@ ${this._renderDisabledSection()}
       out.push(`|---|---|---|---|---|`);
       for (const name of lpNames) {
         const ents     = loadpoints[name];
+        if (isLoadpointDisabled(this._hass, ents)) {
+          out.push(`| \`${dispLp(name)}\` | disabled in evcc | | | |`);
+          continue;
+        }
         const expected = this._filterIndexedExpected(allLp, ents);
         const sp       = this._splitCoreOptional(expected, ents, coreLp);
         const coreMark = sp.missingCore.length === 0 ? "✓" : "✗";

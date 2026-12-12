@@ -413,6 +413,7 @@
   "debugFound": "Trovate",
   "debugLoaded": "Caricate",
   "debugEntities": "entità",
+  "debugLpDisabled": "disattivato in evcc",
   "debugOrphan": "orfano",
   "debugOrphanHint": "Sembra un punto di ricarica ma non ha l'entità `charge_power` — di solito è un contatore o un dispositivo con un nome non standard.",
   "debugRequired": "Entità obbligatorie per modalità",

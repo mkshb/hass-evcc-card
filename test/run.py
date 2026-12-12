@@ -6398,6 +6398,11 @@ def debug_view(browser, port, t):
     rep = page.evaluate("window.__card._buildDebugReport(false)")
     meters = rep.split("**Meters / orphan groups**", 1)[-1].split("**", 1)[0]
     t.check("ex30" not in meters and "id7" not in meters, "the report lists no vehicle as an orphan", meters[:200])
+    wp = page.evaluate("""() => { const li = [...window.__card.shadowRoot.querySelectorAll('.debug-list li')].find(l => l.querySelector('code')?.textContent === 'wp');
+      return li ? { pills: [...li.querySelectorAll('.debug-pill')].map(p => [p.className, p.textContent.trim()]), missing: !!li.querySelector('.debug-missing') } : null; }""")
+    t.check(wp == {"pills": [["debug-pill info", "in evcc deaktiviert"]], "missing": False},
+            "a loadpoint disabled in evcc: says so, nothing counted as missing", json.dumps(wp))
+    t.check("| `wp` | disabled in evcc |" in rep, "and the report says so too", next((l for l in rep.split("\n") if l.startswith("| `wp`")), ""))
     done(page)
 
 
