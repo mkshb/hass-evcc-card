@@ -851,6 +851,20 @@ def vehicle_mode(browser, port, t):
     settle(page)
     got = pic(page)
     t.check(got and got["src"] == "/test/fixtures/car.png?token=abc", "an image entity on the vehicle's device is the picture when none is configured", json.dumps(got))
+    # Home Assistant changes the token of the picture's address every few
+    # minutes: the height is kept under the address without it, one entry
+    # that the next token finds again.
+    page.wait_for_timeout(300)
+    kept = page.evaluate("JSON.parse(localStorage.getItem('evcc-card-vehicle-picture') || '{}')")
+    page.evaluate("""() => { const h = window.__hass, id = 'image.volvo_ex30_bild';
+        h.states = { ...h.states, [id]: { ...h.states[id], attributes: { entity_picture: '/test/fixtures/car.png?token=xyz' } } };
+        window.__card.hass = { ...h }; }""")
+    settle(page); page.wait_for_timeout(300)
+    after = page.evaluate("JSON.parse(localStorage.getItem('evcc-card-vehicle-picture') || '{}')")
+    box = page.evaluate("window.__card.shadowRoot.querySelector('.vehicle-image')?.getAttribute('style') ?? null")
+    t.check(list(kept) == ["/test/fixtures/car.png"] and kept["/test/fixtures/car.png"].get("height", 0) > 0 and list(after) == list(kept)
+            and (pic(page) or {}).get("src") == "/test/fixtures/car.png?token=xyz" and bool(re.fullmatch(r"min-height: \d+px", box or "")),
+            "the picture of an image entity keeps its height under its address without the token", json.dumps({"kept": kept, "after": after, "box": box}))
     done(page)
 
     t.group("vehicle - pictures at the charge point and while charging")
