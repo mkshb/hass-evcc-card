@@ -113,6 +113,12 @@ export const forecastView = {
     const limits = m.hasPrice || m.hasCo2 ? this._fcLimits(site, loadpoints) : [];
     this._fcLast = { m, pages, pi, page, sel, limits };
 
+    // A fixed price draws no lane of its own (the header says it), and the
+    // same goes for a fixed CO₂ value: with nothing else, the timeline would
+    // be an empty frame, so it is left out.
+    const lanes = m.hasSolar || (m.hasPrice && !m.fixed) || (m.hasCo2 && !m.co2Fixed);
+    if (!lanes) return `<div class="fc-block">${head}${this._renderFcHeader(m)}</div>`;
+
     return `
       <div class="fc-block">
         ${head}

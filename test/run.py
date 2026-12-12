@@ -6237,6 +6237,16 @@ def forecast_mode(browser, port, t):
             "price only: the header and the price lane", f"{text(page, '.opt-lane-name')} {errors}")
     t.check(kinds(page) == ["feedin", "grid"], "price only: asks for grid and feed-in, not solar or planner", str(kinds(page)))
     done(page)
+    # A fixed price has no lane of its own: with nothing else to draw, the
+    # header stands alone instead of an empty timeline.
+    page, errors = fc_page(config={"mode": "forecast", "sections": ["price"]})
+    t.check(not errors and count(page, ".fc-now") == 1 and count(page, ".opt-section") == 0 and count(page, ".fc-chart") == 0,
+            "a fixed price alone: the header, no empty timeline", f"now={count(page, '.fc-now')} sections={count(page, '.opt-section')} {errors}")
+    done(page)
+    page, errors = fc_page(config={"mode": "forecast"})
+    t.check(not errors and count(page, ".opt-section") == 1 and text(page, ".opt-lane-name")[0].startswith("PV-Prognose"),
+            "a fixed price with the solar forecast: the timeline with the solar lane", str(text(page, ".opt-lane-name")))
+    done(page)
     page, _ = fc_page(config={"mode": "loadpoint"})
     t.check(kinds(page) == [], "a mode without a forecast asks for none", str(kinds(page)))
     done(page)
