@@ -65,6 +65,28 @@ export const planningView = {
       planState.vehicle = currentVehicleId;
     }
     if (planState.kind !== kind) { planState.kind = kind; planState.energy = null; }
+    // The badge names what HA reports. A save or delete sets its own
+    // (`planState.badge`) while HA still reports the plan before it: it holds
+    // until HA reports anything else on the plan than it did then (`from`:
+    // active, plan time, the plan of the vehicle's own, the kWh target; a
+    // delete can leave a repeating plan, which keeps the badge at planned),
+    // and at most 90 s, should evcc not have taken the change (a timer ends it
+    // on a card that does not render, _planBadgeHeld). Plan state, so a render
+    // in between keeps it (morph.js leaves nothing the card wrote). Decided
+    // before the inputs are filled, which follow it after a delete.
+    const haBadge = planActive ? "active"
+      : planTime && planTime !== "unknown" && planTime !== "unavailable" ? "planned" : "none";
+    const haPlan = [planActive, planTime, ents.vehicle_plans_time ? stateVal(this._hass, ents.vehicle_plans_time) : "",
+      ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : ""].join("|");
+    const held = planState.badge;
+    if (held && (held.from !== haPlan || Date.now() - held.ts >= (this._planBadgeMs ?? PLAN_BADGE_MS))) planState.badge = null;
+    Object.assign(planState, { haBadge, haPlan });
+    // Deleted here, while HA still reports the plan before (the badge the
+    // delete set holds): the inputs fill as for no plan, and the preview shows
+    // that, not the plan just deleted. Its end (HA reports, or 90 s pass with
+    // evcc keeping the plan) is part of `src` below, so the inputs follow HA
+    // again from there.
+    const deleted = planState.badge?.value === "none";
     // The inputs follow what HA reports until the user changes one (`dirty`).
     // A save makes them follow again; HA may report the new plan up to a
     // minute later (ha-evcc polls evcc), and up to then the values typed stay.
@@ -76,7 +98,7 @@ export const planningView = {
     // nothing anew. A block that starts that way fills once they are there.
     const srcParts = [planTime, planSoc, ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : "",
       vehicleEntityId ? stateVal(this._hass, vehicleEntityId) : "", vehicleAttr?.limitSoc ?? "",
-      ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : ""];
+      ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : "", deleted ? "deleted" : ""];
     if (srcParts.includes("unavailable")) {
       planState.src ??= "unavailable";
     } else {
@@ -89,7 +111,7 @@ export const planningView = {
     if (kind === "energy" && planState.energy == null) {
       // The saved target from ha-evcc; while its sensor is off (ha-evcc creates
       // it disabled) the value this card sent last, rather than 10 kWh (#207).
-      const planned = ents.plan_energy ? parseFloat(stateVal(this._hass, ents.plan_energy)) : NaN;
+      const planned = !deleted && ents.plan_energy ? parseFloat(stateVal(this._hass, ents.plan_energy)) : NaN;
       planState.energy = Math.min(maxEnergy, planned > 0 ? Math.round(planned) : (this._planEnergySent[lpName] ?? 10));
     }
 
@@ -97,7 +119,7 @@ export const planningView = {
       const vehicleLimitSoc = vehicleAttr?.limitSoc > 0 ? vehicleAttr.limitSoc : null;
       const entityLimitSoc  = ents.effective_limit_soc
         ? Math.round(parseFloat(stateVal(this._hass, ents.effective_limit_soc))) : null;
-      const parsedPlanSoc = parseFloat(planSoc);
+      const parsedPlanSoc = deleted ? NaN : parseFloat(planSoc);
       this._planState[lpName].soc = (parsedPlanSoc > 0)
         ? Math.round(parsedPlanSoc)
         : vehicleLimitSoc ?? (entityLimitSoc > 0 ? entityLimitSoc : 80);
@@ -111,7 +133,7 @@ export const planningView = {
     }
     if (this._planState[lpName].time == null) {
       let initDt = "";
-      if (planTime && planTime !== "unknown" && planTime !== "unavailable") {
+      if (!deleted && planTime && planTime !== "unknown" && planTime !== "unavailable") {
         try {
           const d = new Date(planTime);
           const offset = d.getTimezoneOffset() * 60000;
@@ -195,21 +217,6 @@ export const planningView = {
         </select>
       </div>` : "";
 
-    // The badge names what HA reports. A save or delete sets its own
-    // (`planState.badge`) while HA still reports the plan before it: it holds
-    // until HA reports anything else on the plan than it did then (`from`:
-    // active, plan time, the plan of the vehicle's own, the kWh target; a
-    // delete can leave a repeating plan, which keeps the badge at planned),
-    // and at most 90 s, should evcc not have taken the change (a timer ends it
-    // on a card that does not render, _planBadgeHeld). Plan state, so a render
-    // in between keeps it (morph.js leaves nothing the card wrote).
-    const haBadge = planActive ? "active"
-      : planTime && planTime !== "unknown" && planTime !== "unavailable" ? "planned" : "none";
-    const haPlan = [planActive, planTime, ents.vehicle_plans_time ? stateVal(this._hass, ents.vehicle_plans_time) : "",
-      ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : ""].join("|");
-    const held = planState.badge;
-    if (held && (held.from !== haPlan || Date.now() - held.ts >= (this._planBadgeMs ?? PLAN_BADGE_MS))) planState.badge = null;
-    Object.assign(planState, { haBadge, haPlan });
     const badge = planState.badge?.value ?? haBadge;
     const planBadge = badge === "active"
       ? `<span class="plan-badge active">${this._t("chargingByPlan")}</span>`

@@ -6497,6 +6497,35 @@ def plan_block(browser, port, t):
             f"{soc_val(page)} {time_val(page)}")
     done(page)
 
+    t.group("plan - deleted, HA not reporting it yet")
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set={**PLAN, "binary_sensor.evcc_openwb_plan_active": "on"})
+    settle(page); page.wait_for_timeout(700)
+    t.check(soc_val(page) == "70 %" and time_val(page) == "2026-09-19T10:00", "the plan fills the inputs", f"{soc_val(page)} {time_val(page)}")
+    page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(300); settle(page)
+    page.wait_for_timeout(700)
+    last = previews(page)[-1] if previews(page) else {}
+    t.check(soc_val(page) == "90 %" and time_val(page) == "2026-09-19T07:00" and str(last.get("value")) == "90",
+            "after the delete the inputs are those of no plan (the vehicle's limit) and so is the preview, not the plan just deleted",
+            f"{soc_val(page)} {time_val(page)} {json.dumps(last)}")
+    push_states(page); settle(page)
+    t.check(soc_val(page) == "90 %", "and stay so while HA still reports the plan", soc_val(page))
+    push_states(page, {"binary_sensor.evcc_openwb_plan_active": "off", "sensor.evcc_openwb_effective_plan_time": "unknown",
+                       "sensor.evcc_openwb_effective_plan_soc": "0", "sensor.evcc_openwb_vehicle_plans_time": "unknown"}); settle(page)
+    t.check(soc_val(page) == "90 %" and time_val(page) == "2026-09-19T07:00", "HA reports the delete: the same values", f"{soc_val(page)} {time_val(page)}")
+    done(page)
+    # evcc keeps the plan (the delete did not take): after 90 s the badge lets
+    # go, and the inputs show the plan HA reports again.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set={**PLAN, "binary_sensor.evcc_openwb_plan_active": "on"})
+    page.evaluate("() => { window.__card._planBadgeMs = 2000; }")
+    page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(300)
+    during = soc_val(page)
+    page.wait_for_timeout(2200); settle(page)
+    t.check(during == "90 %" and soc_val(page) == "70 %" and time_val(page) == "2026-09-19T10:00",
+            "a delete evcc does not take: after the badge the inputs show the plan again", f"{during} -> {soc_val(page)} {time_val(page)}")
+    done(page)
+
     t.group("plan - a pending preview asks for what the inputs say then")
     page = new_page(browser, 480, 1600)
     open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
