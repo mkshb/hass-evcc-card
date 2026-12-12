@@ -735,6 +735,17 @@ export const planningView = {
         </div>`;
   },
 
+  // Tells every card on the page that a plan was saved or deleted (each one
+  // resets its block for the loadpoint). A card Lovelace took off the page
+  // meanwhile listens to nothing (disconnectedCallback): it applies the reset
+  // to itself, and renders it when it comes back.
+  _planReset(detail) {
+    window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail }));
+    if (this.isConnected) return;
+    this._onPlanReset({ detail });
+    this._lastRenderKey = null;
+  },
+
   // Listeners of the charge plan block: precondition, target slider with its
   // direct input, time, vehicle, save and delete. Called by _attachListeners()
   // after every render.
@@ -871,8 +882,7 @@ export const planningView = {
           try {
             if (target.kind === "soc") await this._setVehiclePlan(vehicleDbId, target.value, startdate);
             else                       await this._setLoadpointPlan(lpIdx, target.value, startdate);
-            window.dispatchEvent(new CustomEvent("evcc-plan-reset",
-              { detail: { lpName, energy: target.kind === "energy" ? target.value : null } }));
+            this._planReset({ lpName, energy: target.kind === "energy" ? target.value : null });
             showSuccess();
           } catch(e) {
             showError(`❌ ${e?.message || JSON.stringify(e) || "Unknown error"}`);
@@ -894,14 +904,14 @@ export const planningView = {
         };
         if (vehicleDbId) {
           this._deleteVehiclePlan(vehicleDbId)
-            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null, cleared: true } })); })
+            .then(() => { resetBadge(); this._planReset({ lpName, energy: null, cleared: true }); })
             .catch(e => console.warn("[evcc-card] delete plan:", e));
         } else {
           // Deleting works without a kWh target, it only needs the evcc index.
           const lpIdx = this._lpIndex(lpName);
           if (lpIdx == null) { console.warn("[evcc-card] delete plan: no loadpoint index for", lpName); return; }
           this._deleteLoadpointPlan(lpIdx)
-            .then(() => { resetBadge(); window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName, energy: null, cleared: true } })); })
+            .then(() => { resetBadge(); this._planReset({ lpName, energy: null, cleared: true }); })
             .catch(e => console.warn("[evcc-card] delete plan:", e));
         }
       });

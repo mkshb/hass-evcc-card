@@ -6526,6 +6526,23 @@ def plan_block(browser, port, t):
             "a delete evcc does not take: after the badge the inputs show the plan again", f"{during} -> {soc_val(page)} {time_val(page)}")
     done(page)
 
+    t.group("plan - a reset while the card is off the page")
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
+    page.evaluate("""() => { const c = window.__card;
+      c._planState.openwb.soc = 33; c._planState.openwb.dirty = true; c._planEnergySent.openwb = 12;
+      c._lastRenderKey = null; c._render();
+      // as after a render from HA: the key of the states it drew
+      c._lastRenderKey = c._buildRenderKey(c._hass);
+      window.__shown = c.shadowRoot.querySelector('button.plan-soc-val').textContent.trim();
+      window.__host = c.parentNode; window.__host.removeChild(c);
+      c._planReset({ lpName: 'openwb', energy: null, cleared: true }); }""")
+    off = page.evaluate("() => { const s = window.__card._planState.openwb; return { shown: window.__shown, soc: s.soc, dirty: s.dirty, sent: window.__card._planEnergySent.openwb ?? null }; }")
+    page.evaluate("() => window.__host.appendChild(window.__card)"); settle(page)
+    t.check(off == {"shown": "33 %", "soc": None, "dirty": False, "sent": None} and soc_val(page) == "70 %",
+            "the detached card resets itself and shows it when it is back", f"{off} {soc_val(page)}")
+    done(page)
+
     t.group("plan - a pending preview asks for what the inputs say then")
     page = new_page(browser, 480, 1600)
     open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
