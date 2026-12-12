@@ -807,6 +807,9 @@ export const loadpointView = {
       chip.addEventListener("click", (e) => {
         e.stopPropagation();
         const lpName = chip.dataset.lpSmartCostOpen;
+        // compact mode: the limit sits in the settings tab, switch to it
+        const tab = chip.closest("[data-lp-compact]")?.querySelector('button.compact-tab[data-tab="1"]');
+        if (tab && !tab.classList.contains("active")) tab.click();
         const block  = this.shadowRoot.querySelector(`[data-lp-current="${lpName}"]`);
         if (!block) return;
         const body = block.querySelector(".current-block-body");

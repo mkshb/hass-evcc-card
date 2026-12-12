@@ -1703,6 +1703,25 @@ def interactions(browser, port, t):
     t.check(page.evaluate("window.__card._sliderEditing") is False, "editing flag cleared")
     done(page)
 
+    # The smart cost chip sits on the control tab, its limit in the settings
+    # tab: a tap on it switches there and opens the limit, as the plan chip
+    # switches to the plan tab.
+    t.group("interaction - compact smart cost chip")
+    page = new_page(browser, 480, 1200)
+    errors = open_card(page, port, config={"mode": "compact", "loadpoints": ["openwb"]}, set={"number.evcc_openwb_smart_cost_limit": "0.25"})
+    page.locator(in_card(".smart-cost-chip")).click(); page.wait_for_timeout(300)
+    sec = in_card('[data-lp-smart-cost-section="openwb"]')
+    t.check(page.locator(in_card("button.compact-tab.active")).get_attribute("data-tab") == "1" and page.locator(sec).is_visible() and not errors,
+            "the chip switches to the settings tab and shows the limit",
+            f"tab={page.locator(in_card('button.compact-tab.active')).get_attribute('data-tab')} visible={page.locator(sec).is_visible()} {'; '.join(errors)[:120]}")
+    push_states(page); settle(page)
+    t.check(page.locator(in_card("button.compact-tab.active")).get_attribute("data-tab") == "1" and page.locator(sec).is_visible(),
+            "and stays there through the next render", "")
+    page.locator(in_card('button.compact-tab[data-tab="0"]')).click(); page.wait_for_timeout(200)
+    t.check(page.locator(in_card("button.compact-tab.active")).get_attribute("data-tab") == "0" and not page.locator(sec).is_visible(),
+            "the control tab comes back with its own tab button", "")
+    done(page)
+
     # --- plan preview via WebSocket fixture ------------------------------------------------
     t.group("interaction - plan preview")
     page = new_page(browser, 480, 1200)
