@@ -135,7 +135,9 @@ export const disabledEntities = {
       if (!n.site) return false;
       const eid = `${n.domain}.${prefix}${n.suffix}`;
       if (!this._isEntityDisabled(eid) || (this._enabling[eid] && this._enabling[eid].status !== "failed")) return false;
-      if (n.optimizer && !this._battForecast()) return false;
+      // While evcc's optimizer delivers a result, also one without a home
+      // battery (vehicles only), which the optimizer mode shows as well.
+      if (n.optimizer && !this._wsOptimizer()?.data?.evopt) return false;
       return !n.needs || !!site[n.needs.split(".")[1]];
     });
   },

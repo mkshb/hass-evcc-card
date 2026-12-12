@@ -5249,6 +5249,14 @@ def optimizer_mode(browser, port, t):
     done(page)
     page, _ = opt_page(battery_ext=True, optimize=True, disable=["button.evcc_optimize"])
     t.check(page.locator(in_card(".optimizer-block .lp-disabled-warn")).count() == 1, "a disabled optimize button: the triangle in the header")
+    # A plan without a home battery (vehicles only) is a plan all the same.
+    page.evaluate("""() => { const c = window.__card, d = c._wsCache.optimizer.result.data;
+      d.evopt = JSON.parse(JSON.stringify(d.evopt));
+      d.evopt.details.batteryDetails = d.evopt.details.batteryDetails.map(b => b.type === "battery" ? { ...b, type: "vehicle" } : b);
+      d.batteryForecast = null; c._lastRenderKey = null; c._render(); }""")
+    settle(page)
+    t.check(page.evaluate("window.__card._battForecast()") is None and page.locator(in_card(".optimizer-block .lp-disabled-warn")).count() == 1,
+            "and without a home battery in the plan as well", "")
     done(page)
 
     t.group("optimizer - price and goal")

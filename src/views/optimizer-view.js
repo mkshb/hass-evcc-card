@@ -173,7 +173,9 @@ export const optimizerView = {
       </div>`;
   },
 
-  // The triangle in the header: only evcc's "optimize" button counts here.
+  // The triangle in the header: only the entities that matter while the
+  // optimizer delivers a plan count here, evcc's "optimize" button and the
+  // automatic control.
   _renderOptDisabledWarn(site) {
     return this._disabledWarnButton(() => this._siteNeededDisabled(site).filter(n => n.optimizer));
   },
