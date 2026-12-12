@@ -6555,6 +6555,27 @@ def plan_block(browser, port, t):
             "inputs emptied while the preview waited: no preview for 1970, none at all", json.dumps(sent))
     done(page)
 
+    # A plan setting written (precondition): evcc computes the preview with the
+    # settings it holds, so the preview under the new setting is asked for once
+    # HA reports it, not before (it would be the old one under the new key).
+    t.group("plan - a setting written, the preview once HA reports it")
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
+    settle(page); page.wait_for_timeout(700)
+    page.evaluate("""() => { const c = window.__card;
+      c._hass.callService = (domain, service, data) => { window.__hass.serviceCalls.push({ domain, service, data }); return Promise.resolve(); }; }""")
+    n = len(previews(page))
+    sel = page.locator(in_card("select.plan-precondition-select"))
+    new = next(o for o in sel.evaluate("s => [...s.options].map(o => o.value)") if o != sel.input_value())
+    sel.select_option(new)
+    page.wait_for_timeout(1000); settle(page)
+    before = len(previews(page)) - n
+    push_states(page, {"select.evcc_openwb_plan_strategy_precondition": new}); settle(page)
+    page.wait_for_timeout(700); settle(page)
+    t.check(before == 0 and len(previews(page)) - n == 1, "no preview while HA has not reported the setting, one once it has",
+            f"{before} before, {len(previews(page)) - n} after")
+    done(page)
+
     t.group("plan - a reset drops the previews of its loadpoint only")
     page = new_page(browser, 480, 1600)
     open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
