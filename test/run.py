@@ -6476,6 +6476,27 @@ def plan_block(browser, port, t):
     PLAN = {"sensor.evcc_openwb_effective_plan_time": "2026-09-19T08:00:00+00:00", "sensor.evcc_openwb_effective_plan_soc": "70",
             "sensor.evcc_openwb_vehicle_plans_time": "2026-09-19T08:00:00+00:00"}
 
+    t.group("plan - a value HA loses for a moment")
+    page = new_page(browser, 480, 1600)
+    errors = open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
+    settle(page); page.wait_for_timeout(700)
+    before = (soc_val(page), time_val(page), len(previews(page)))
+    gone = {k: "unavailable" for k in PLAN}
+    push_states(page, gone); settle(page)
+    during = (soc_val(page), time_val(page))
+    push_states(page, PLAN); settle(page); page.wait_for_timeout(700)
+    after = (soc_val(page), time_val(page), len(previews(page)))
+    t.check(before[:2] == ("70 %", "2026-09-19T10:00") and during == before[:2] and after == before and not errors,
+            "the inputs stay while the plan is unavailable, and its return fills nothing anew nor asks for a preview", f"{before} {during} {after}")
+    done(page)
+    # A block that starts while the plan is unavailable fills once it is there.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set={k: "unavailable" for k in PLAN})
+    push_states(page, PLAN); settle(page)
+    t.check((soc_val(page), time_val(page)) == ("70 %", "2026-09-19T10:00"), "a block started without the plan fills once HA has it",
+            f"{soc_val(page)} {time_val(page)}")
+    done(page)
+
     t.group("plan - a pending preview asks for what the inputs say then")
     page = new_page(browser, 480, 1600)
     open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
