@@ -6405,6 +6405,20 @@ def debug_view(browser, port, t):
     t.check("| `wp` | disabled in evcc |" in rep, "and the report says so too", next((l for l in rep.split("\n") if l.startswith("| `wp`")), ""))
     done(page)
 
+    t.group("debug - an open list stays open")
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, mode="debug")
+    keys = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('details.debug-missing-opt')].map(d => d.dataset.key ?? null)")
+    if not keys or keys[0] is None:
+        t.fail("the lists of missing optional entities carry a key to open", str(keys))
+    else:
+        page.locator(in_card(f'details.debug-missing-opt[data-key="{keys[0]}"] summary')).click(); page.wait_for_timeout(100)
+        push_states(page); settle(page)
+        page.evaluate("() => { const c = window.__card; c._lastRenderKey = null; c._render(); }"); settle(page)
+        still = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('details.debug-missing-opt')].filter(d => d.open).map(d => d.dataset.key)")
+        t.check(still == [keys[0]], "the list opened stays open through a render, and only that one", f"{keys} {still}")
+    done(page)
+
 
 GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,

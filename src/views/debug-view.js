@@ -227,7 +227,7 @@ export const debugView = {
                 ? `<div class="debug-missing"><strong>${this._t("debugMissingCore")}:</strong> <code>${split.missingCore.join(", ")}</code></div>`
                 : ""}
               ${split.missingOpt.length
-                ? `<details class="debug-missing-opt"><summary>${this._t("debugMissingOptional")} (${split.missingOpt.length})</summary><code>${split.missingOpt.slice(0, 20).join(", ")}${split.missingOpt.length > 20 ? `, +${split.missingOpt.length - 20}` : ""}</code></details>`
+                ? `<details class="debug-missing-opt" data-key="lp:${escHtml(name)}"${this._debugOpen?.has(`lp:${name}`) ? " open" : ""}><summary>${this._t("debugMissingOptional")} (${split.missingOpt.length})</summary><code>${split.missingOpt.slice(0, 20).join(", ")}${split.missingOpt.length > 20 ? `, +${split.missingOpt.length - 20}` : ""}</code></details>`
                 : ""}
             </li>`;
         }).join("")}</ul>`;
@@ -349,7 +349,7 @@ ${this._renderDisabledSection()}
             ${pill("info", `${this._t("debugOptional")} ${siteSplit.foundOpt}/${siteSplit.opt}`)}
           </div>
           ${siteSplit.missingCore.length ? `<div class="debug-suffix-list debug-missing"><strong>${this._t("debugMissingCore")}:</strong> <code>${siteSplit.missingCore.join(", ")}</code></div>` : ""}
-          ${siteSplit.missingOpt.length ? `<details class="debug-missing-opt"><summary>${this._t("debugMissingOptional")} (${siteSplit.missingOpt.length})</summary><code>${siteSplit.missingOpt.slice(0, 24).join(", ")}${siteSplit.missingOpt.length > 24 ? `, +${siteSplit.missingOpt.length - 24}` : ""}</code></details>` : ""}
+          ${siteSplit.missingOpt.length ? `<details class="debug-missing-opt" data-key="site"${this._debugOpen?.has("site") ? " open" : ""}><summary>${this._t("debugMissingOptional")} (${siteSplit.missingOpt.length})</summary><code>${siteSplit.missingOpt.slice(0, 24).join(", ")}${siteSplit.missingOpt.length > 24 ? `, +${siteSplit.missingOpt.length - 24}` : ""}</code></details>` : ""}
         </div>
 
         <div class="debug-section">
@@ -518,6 +518,15 @@ ${this._renderDisabledSection()}
   // Listeners of the debug view: the report copy button and the mask toggle.
   // Called by _attachListeners() after every render.
   _attachDebugListeners() {
+    // Which lists of missing optional entities are open: card state the
+    // template renders (morph.js drops an `open` the markup does not carry),
+    // kept by their key so an open one stays with its loadpoint.
+    this._fresh("details.debug-missing-opt[data-key]").forEach(el => {
+      el.addEventListener("toggle", () => {
+        this._debugOpen ??= new Set();
+        if (el.open) this._debugOpen.add(el.dataset.key); else this._debugOpen.delete(el.dataset.key);
+      });
+    });
     const copyBtn = this._fresh(".debug-copy-btn")[0];
     if (copyBtn) {
       copyBtn.addEventListener("click", async () => {
