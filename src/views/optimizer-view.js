@@ -177,7 +177,7 @@ export const optimizerView = {
   // optimizer delivers a plan count here, evcc's "optimize" button and the
   // automatic control.
   _renderOptDisabledWarn(site) {
-    return this._disabledWarnButton(() => this._siteNeededDisabled(site).filter(n => n.optimizer));
+    return this._disabledWarnButton(() => this._siteNeededDisabled(site, true).filter(n => n.optimizer));
   },
 
   // The card asks for the plan again while it is shown, as the plan changes
