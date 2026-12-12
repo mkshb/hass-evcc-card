@@ -511,6 +511,16 @@ def vehicle_mode(browser, port, t):
         kw.setdefault("config", {"mode": "vehicle", "vehicle": "ex30"})
         return page, open_card(page, port, **kw)
 
+    # A loadpoint whose charge power is disabled in HA is still no vehicle:
+    # its effective and vehicle limits must not turn it into "openwb_effective".
+    t.group("vehicle - no vehicles out of a loadpoint")
+    for dis in ([], ["sensor.evcc_openwb_charge_power", "sensor.evcc_wp_charge_power"]):
+        page, errors = card(config={"mode": "vehicle"}, disable=dis)
+        note = page.evaluate("window.__card.shadowRoot.querySelector('.empty')?.textContent.replace(/\\s+/g, ' ').trim() ?? ''")
+        t.check(note.endswith("Verfügbare Fahrzeuge: ex30, id7") and not errors,
+                f"the vehicles are ex30 and id7{', the charge power disabled' if dis else ''}", note)
+        done(page)
+
     t.group("vehicle - the card's vehicle, value source and loadpoint")
     page, errors = card()
     slugs = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.vehicle-block')].map(b => b.dataset.vehicle)")
