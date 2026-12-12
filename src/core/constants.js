@@ -143,7 +143,9 @@ export const FEATURES = [
   // evcc's "optimize" (POST /api/optimize), ha-evcc 2026.10.2+, disabled by default there
   { suffix: "optimize",                      domain: "button",        type: "button",      lp: false },
   // evcc's optimizer and its automatic control (off, battery, full), ha-evcc
-  // 2026.11.2+, both disabled by default there; writing needs the evcc password
+  // 2026.11.2+, both disabled by default there. Since ha-evcc 2026.12.2 these
+  // three exist only with the evcc admin password and an active evcc
+  // sponsorship; without them ha-evcc creates none of them, not even disabled.
   { suffix: "optimizer",                     domain: "switch",        type: "toggle",      lp: false },
   { suffix: "optimizer_automatic",           domain: "select",        type: "select",      lp: false },
 ];
