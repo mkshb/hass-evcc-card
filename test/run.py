@@ -6546,6 +6546,19 @@ def plan_block(browser, port, t):
             "a delete evcc does not take: after the badge the inputs show the plan again", f"{during} -> {soc_val(page)} {time_val(page)}")
     done(page)
 
+    # Deleted, then a new plan saved before HA reported the delete: the inputs
+    # keep the plan just saved, not the deleted one HA still reports.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set={**PLAN, "binary_sensor.evcc_openwb_plan_active": "on"})
+    page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(300); settle(page)
+    page.locator(in_card("input.plan-time-input")).fill("2026-09-19T12:00"); page.locator(in_card("input.plan-time-input")).dispatch_event("change")
+    page.wait_for_timeout(200)
+    page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(400); settle(page)
+    push_states(page); settle(page)
+    t.check(time_val(page) == "2026-09-19T12:00" and soc_val(page) == "90 %",
+            "a plan saved after a delete keeps its inputs while HA still reports the deleted one", f"{soc_val(page)} {time_val(page)}")
+    done(page)
+
     t.group("plan - a reset while the card is off the page")
     page = new_page(browser, 480, 1600)
     open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)

@@ -79,13 +79,12 @@ export const planningView = {
     const haPlan = [planActive, planTime, ents.vehicle_plans_time ? stateVal(this._hass, ents.vehicle_plans_time) : "",
       ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : ""].join("|");
     const held = planState.badge;
-    if (held && (held.from !== haPlan || Date.now() - held.ts >= (this._planBadgeMs ?? PLAN_BADGE_MS))) planState.badge = null;
+    if (held && (held.from !== haPlan || Date.now() - held.ts >= (this._planBadgeMs ?? PLAN_BADGE_MS))) this._planBadgeEnd(planState);
     Object.assign(planState, { haBadge, haPlan });
     // Deleted here, while HA still reports the plan before (the badge the
     // delete set holds): the inputs fill as for no plan, and the preview shows
-    // that, not the plan just deleted. Its end (HA reports, or 90 s pass with
-    // evcc keeping the plan) is part of `src` below, so the inputs follow HA
-    // again from there.
+    // that, not the plan just deleted. When that badge ends (_planBadgeEnd),
+    // the inputs follow HA again; a save in between replaces it and keeps them.
     const deleted = planState.badge?.value === "none";
     // The inputs follow what HA reports until the user changes one (`dirty`).
     // A save makes them follow again; HA may report the new plan up to a
@@ -98,7 +97,7 @@ export const planningView = {
     // nothing anew. A block that starts that way fills once they are there.
     const srcParts = [planTime, planSoc, ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : "",
       vehicleEntityId ? stateVal(this._hass, vehicleEntityId) : "", vehicleAttr?.limitSoc ?? "",
-      ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : "", deleted ? "deleted" : ""];
+      ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : ""];
     if (srcParts.includes("unavailable")) {
       planState.src ??= "unavailable";
     } else {
@@ -277,6 +276,15 @@ export const planningView = {
     `;
   },
 
+  // The end of a held badge. A delete's ("none") ends with HA reporting the
+  // change or with evcc keeping the plan (90 s): the inputs, filled as for no
+  // plan meanwhile, fill from what HA reports, unless the user typed since.
+  _planBadgeEnd(st) {
+    const held = st.badge;
+    st.badge = null;
+    if (held?.value === "none" && !st.dirty) Object.assign(st, { soc: null, time: null, energy: null });
+  },
+
   // The badge a save or delete holds while HA still reports the plan before
   // it; none when HA already names it so. Its end after PLAN_BADGE_MS is read
   // in a render, and a card whose entities do not move renders nothing, so
@@ -290,7 +298,7 @@ export const planningView = {
     setTimeout(() => {
       const st = this._planState[lpName];
       if (st?.badge !== held) return;
-      st.badge = null;
+      this._planBadgeEnd(st);
       this._lastRenderKey = null;
       if (this.isConnected && this._hass) this._render();
     }, this._planBadgeMs ?? PLAN_BADGE_MS);
