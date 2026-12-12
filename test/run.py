@@ -6559,6 +6559,17 @@ def plan_block(browser, port, t):
             "a plan saved after a delete keeps its inputs while HA still reports the deleted one", f"{soc_val(page)} {time_val(page)}")
     done(page)
 
+    # A source entity that stays unavailable for good (restored by HA after
+    # ha-evcc stopped creating it) does not stop the inputs following HA.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set={**PLAN, "sensor.evcc_openwb_effective_limit_soc": "unavailable"})
+    t.check(soc_val(page) == "70 %", "the plan fills the inputs, a source unavailable", soc_val(page))
+    push_states(page, {"sensor.evcc_openwb_effective_plan_soc": "60", "sensor.evcc_openwb_effective_plan_time": "2026-09-19T09:00:00+00:00",
+                       "sensor.evcc_openwb_vehicle_plans_time": "2026-09-19T09:00:00+00:00"}); settle(page)
+    t.check(soc_val(page) == "60 %" and time_val(page) == "2026-09-19T11:00",
+            "a plan changed in evcc reaches the inputs although one source stays unavailable", f"{soc_val(page)} {time_val(page)}")
+    done(page)
+
     t.group("plan - a reset while the card is off the page")
     page = new_page(browser, 480, 1600)
     open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)

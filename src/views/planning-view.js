@@ -92,21 +92,19 @@ export const planningView = {
     // A delete fills them anew at once (the plan reset). `src` is what HA
     // reported at the last render, so only a change after that point fills
     // the inputs anew.
-    // A value HA has lost for the moment (unavailable, ha-evcc reconnecting)
-    // changes nothing: the inputs stay, and the same values coming back fill
-    // nothing anew. A block that starts that way fills once they are there.
+    // A value HA has lost (unavailable: ha-evcc reconnecting, or an entity HA
+    // keeps after ha-evcc stopped creating it) counts as the last one known:
+    // the inputs stay, the same value coming back fills nothing anew, and the
+    // other values still do. A block that starts without one fills once it is there.
     const srcParts = [planTime, planSoc, ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : "",
       vehicleEntityId ? stateVal(this._hass, vehicleEntityId) : "", vehicleAttr?.limitSoc ?? "",
       ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : ""];
-    if (srcParts.includes("unavailable")) {
-      planState.src ??= "unavailable";
-    } else {
-      const src = srcParts.join("|");
-      if (!planState.dirty && planState.src != null && planState.src !== src) {
-        planState.soc = null; planState.time = null; planState.energy = null;
-      }
-      planState.src = src;
+    const known = srcParts.map((v, i) => v === "unavailable" ? (planState.srcParts?.[i] ?? v) : v);
+    const src = known.join("|");
+    if (!planState.dirty && planState.src != null && planState.src !== src) {
+      planState.soc = null; planState.time = null; planState.energy = null;
     }
+    Object.assign(planState, { src, srcParts: known });
     if (kind === "energy" && planState.energy == null) {
       // The saved target from ha-evcc; while its sensor is off (ha-evcc creates
       // it disabled) the value this card sent last, rather than 10 kWh (#207).
