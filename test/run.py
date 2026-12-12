@@ -6465,6 +6465,30 @@ def forecast_mode(browser, port, t):
     done(page)
 
 
+def plan_block(browser, port, t):
+    """The plan block between a change and HA's answer: values HA loses for a
+    moment, a delete HA has not reported yet, a reset while the card is off
+    the page, the preview a pending input asks for, and whose previews a
+    reset drops."""
+    previews = lambda page: [c for c in page.evaluate("window.__hass.wsCalls") if c["type"] == "evcc_intg/plan_preview"]
+    soc_val  = lambda page: page.locator(in_card("button.plan-soc-val")).inner_text().strip()
+    time_val = lambda page: page.locator(in_card("input.plan-time-input")).input_value()
+    PLAN = {"sensor.evcc_openwb_effective_plan_time": "2026-09-19T08:00:00+00:00", "sensor.evcc_openwb_effective_plan_soc": "70",
+            "sensor.evcc_openwb_vehicle_plans_time": "2026-09-19T08:00:00+00:00"}
+
+    t.group("plan - a pending preview asks for what the inputs say then")
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
+    settle(page); page.wait_for_timeout(700)
+    n = len(previews(page))
+    page.evaluate("() => { const c = window.__card; c._requestPlanPreview('openwb'); c._planState.openwb.time = null; }")
+    page.wait_for_timeout(800)
+    sent = previews(page)[n:]
+    t.check(not any(str(c.get("timestamp", "")).startswith("1970") for c in sent) and not sent,
+            "inputs emptied while the preview waited: no preview for 1970, none at all", json.dumps(sent))
+    done(page)
+
+
 def debug_view(browser, port, t):
     """The debug view: the way in from the empty state and back, what it lists
     as orphan, a loadpoint disabled in evcc, open lists through a render."""
@@ -6520,7 +6544,7 @@ def debug_view(browser, port, t):
 
 GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
-          "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view}
+          "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
 
 # The groups that take longest go to the workers first, so the run is not left

@@ -259,11 +259,16 @@ export const evccApi = {
       // Pending no more: from here the render path may prime again (it reads
       // the cache only while this is set, see _renderPlanPreview).
       delete this._planPreviewDebounce[lpName];
+      // What the inputs say now, not when the timer was set: a reset or
+      // another vehicle in between can have emptied them (new Date(null)
+      // would ask for a plan in 1970).
+      const now = this._planTarget(state);
+      if (!now || !state.time) return;
       // Convert datetime-local value to ISO 8601 with timezone offset
       const d = new Date(state.time);
       if (isNaN(d.getTime())) return;
       const ts = d.toISOString();
-      const opts = { loadpoint: lpIdx, kind: target.kind, value: target.value, timestamp: ts, settings: this._planSettingsKey(lpName) };
+      const opts = { loadpoint: lpIdx, kind: now.kind, value: now.value, timestamp: ts, settings: this._planSettingsKey(lpName) };
       const cacheKey = this._planPreviewKey(opts);
       // Drop previews for OTHER inputs of this loadpoint (bounds the cache), but
       // keep the current one — refetching what we already have wastes a backend call.
