@@ -108,9 +108,12 @@ export class EvccCard extends HTMLElement {
         for (const k of Object.keys(this._planPreviewDebounce)) clearTimeout(this._planPreviewDebounce[k]);
         this._planPreviewDebounce = {};
       }
-      // Purge preview cache entries
+      // The previews of this loadpoint go, a reset without one drops them all:
+      // the other loadpoints' plans did not change.
+      const lpIdx = lpName ? this._lpIndex(lpName) : null;
+      const pfx   = lpIdx != null ? `plan:{"loadpoint":${lpIdx},` : "plan:";
       for (const key of Object.keys(this._wsCache)) {
-        if (key.startsWith("plan:")) delete this._wsCache[key];
+        if (key.startsWith(pfx)) delete this._wsCache[key];
       }
       if (this._hass && this.isConnected) this._render();
     };

@@ -6488,6 +6488,17 @@ def plan_block(browser, port, t):
             "inputs emptied while the preview waited: no preview for 1970, none at all", json.dumps(sent))
     done(page)
 
+    t.group("plan - a reset drops the previews of its loadpoint only")
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
+    settle(page); page.wait_for_timeout(700)
+    kept = page.evaluate("""() => { const c = window.__card;
+      c._wsCache['plan:{"loadpoint":2,"kind":"soc","value":"80","timestamp":"x"}|'] = { ts: Date.now(), result: { data: {} } };
+      window.dispatchEvent(new CustomEvent('evcc-plan-reset', { detail: { lpName: 'openwb' } }));
+      return Object.keys(c._wsCache).filter(k => k.startsWith('plan:')); }""")
+    t.check(kept == ['plan:{"loadpoint":2,"kind":"soc","value":"80","timestamp":"x"}|'], "a reset of openwb keeps the preview of loadpoint 2", json.dumps(kept))
+    done(page)
+
 
 def debug_view(browser, port, t):
     """The debug view: the way in from the empty state and back, what it lists
