@@ -6047,6 +6047,16 @@ def forecast_mode(browser, port, t):
             "the limits in the legend with their value, opening their entity", str(leg))
     pv = text(page, ".fc-lane-sub")
     t.check(len(pv) == 1 and pv[0].startswith("heute noch ") and " · morgen " in pv[0], "the solar energy of the days on the page", str(pv))
+    # The price goes on to the end of the day after tomorrow, the solar
+    # forecast ends tomorrow at noon: tomorrow is not a whole day of it.
+    sums = page.evaluate("""() => { const c = window.__card, H = 3600e3, Q = 15 * 60e3;
+      const t0 = Math.floor(Date.now() / Q) * Q, day = new Date(); day.setHours(0, 0, 0, 0);
+      const d1 = day.getTime() + 24 * H, d3 = d1 + 48 * H;
+      const rates = (e, v) => { const out = []; for (let t = t0; t < e; t += Q) out.push({ start: new Date(t).toISOString(), end: new Date(t + Q).toISOString(), value: v }); return out; };
+      const m = c._fcModel({ rates: rates(d3, 0.3) }, null, { rates: rates(d1 + 12 * H, 1000) }, null, t0);
+      return c._fcPages(m).map(p => c._fcSolarSums(m, p)); }""")
+    t.check(len(sums) == 2 and sums[0].startswith("heute noch ") and "morgen" not in sums[0] and sums[1] == "",
+            "a day the solar forecast ends in has no sum, also when the price goes on", str(sums))
     det = text(page, ".fc-detail .opt-dt")
     t.check(det == ["Fr 20:15 bis 20:30jetzt"], "the values of now under the chart", str(det))
 

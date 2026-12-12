@@ -188,8 +188,10 @@ export const forecastView = {
 
     const p = ranked(price), cr = ranked(co2);
     const LEVELS = { low: "cheap", mid: "mid", high: "dear" };
+    // Where the solar forecast ends: the price may reach further.
+    const pvEnd = Math.min(end, Math.max(0, ...so.map(r => r.e)));
     return {
-      n, ts, end: k => ts[k] + SLOT, price, feed, pv,
+      n, ts, end: k => ts[k] + SLOT, price, feed, pv, pvEnd,
       pn: p.n, min: p.min, max: p.max, fixed: p.fixed, kMin: p.kMin, kMax: p.kMax,
       level: k => LEVELS[p.level(k)] ?? null,
       co2, cn: cr.n, co2Fixed: cr.fixed, co2Level: cr.level,
@@ -548,7 +550,8 @@ export const forecastView = {
   },
 
   // The solar energy of the days on a page: today what is still to come (left
-  // out once nothing is), a day the forecast does not reach the end of is left out.
+  // out once nothing is), a day the solar forecast does not reach the end of is
+  // left out, also when the price goes on beyond it.
   _fcSolarSums(m, page) {
     const lang = this._hass?.language || "en";
     const days = new Map();
@@ -561,7 +564,7 @@ export const forecastView = {
     const out = [];
     for (const [day, wh] of days) {
       const next = new Date(day); next.setDate(next.getDate() + 1);
-      if (next.getTime() > m.end(m.n - 1)) continue;
+      if (next.getTime() > m.pvEnd) continue;
       const diff = Math.round((day - today.getTime()) / (24 * HOUR));
       // After sunset today has nothing left to say.
       if (diff === 0 && wh < 50) continue;
