@@ -172,14 +172,21 @@ export const vehicleView = {
     // else the newer of ha-evcc's configvehicle reading and the target of the
     // vehicle's device. evcc reports a limit of 0 for a vehicle that has none.
     const num = id => { const v = id ? parseFloat(stateVal(this._hass, id)) : NaN; return v > 0 ? v : null; };
-    const limitSoc = lp ? num(lp.ents.effective_limit_soc) : num(vehicle.limit_soc);
+    // The loadpoint's value while it has one (0 included: no limit), evcc's
+    // setting of the vehicle when the loadpoint's entity is missing or has no
+    // number (disabled, unavailable).
+    const atLp = (lpId, vehicleId) => {
+      const v = lpId ? parseFloat(stateVal(this._hass, lpId)) : NaN;
+      return Number.isFinite(v) ? (v > 0 ? v : null) : num(vehicleId);
+    };
+    const limitSoc = lp ? atLp(lp.ents.effective_limit_soc, vehicle.limit_soc) : num(vehicle.limit_soc);
     const carLimit = lp?.connected ? (lp.ents.vehicle_limit_soc ? { value: this._vehicleLimit(lp.ents), entityId: lp.ents.vehicle_limit_soc } : null)
       : this._vehicleValue({ vehicle: vehicle.vehicle_limit_soc, device: roles.target_soc, min: 0 });
     // The same limit twice is one marker, evcc's.
     const carLimitSoc = carLimit?.value != null && carLimit.value !== limitSoc ? carLimit.value : null;
     // evcc's minimum charge of the vehicle: amber up to it, as at the loadpoint,
     // from the same place as evcc's limit.
-    const minSoc = lp ? num(lp.ents.min_soc) : num(vehicle.min_soc);
+    const minSoc = lp ? atLp(lp.ents.min_soc, vehicle.min_soc) : num(vehicle.min_soc);
 
     // What the vehicle is doing. evcc knows about its own loadpoints and leads
     // there; everything else (driving, charging somewhere else) only the

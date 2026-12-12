@@ -619,6 +619,20 @@ def vehicle_mode(browser, port, t):
     t.check("left:90%" in marker and "30%" in track and "20%" not in track and not errors,
             "plugged in: limit and minimum charge from the loadpoint", f"{marker}; {track}")
     done(page)
+    # The loadpoint's entities without a number (unavailable): evcc's settings
+    # of the vehicle stand in, 80 % and 20 % in the fixture.
+    page, errors = card(set={"sensor.evcc_openwb_effective_limit_soc": "unavailable", "select.evcc_openwb_min_soc": "unavailable"}, vehicle_device=False)
+    ex30 = page.locator(block("ex30"))
+    marker = (page.evaluate("window.__card.shadowRoot.querySelector('.vehicle-block[data-vehicle=ex30] .soc-limit-marker')?.getAttribute('style') ?? ''")).replace(" ", "")
+    track = ex30.locator(".soc-track").get_attribute("style") or ""
+    t.check("left:80%" in marker and "20%" in track and "80%" in track and not errors,
+            "at the loadpoint, its limits without a number: the vehicle's settings stand in", f"{marker}; {track}")
+    done(page)
+    # A limit of 0 at the loadpoint is no limit: no marker, no stand-in.
+    page, errors = card(set={"sensor.evcc_openwb_effective_limit_soc": "0"}, vehicle_device=False)
+    ex30 = page.locator(block("ex30"))
+    t.check(ex30.locator(".soc-limit-marker").count() == 0 and not errors, "at the loadpoint, a limit of 0: no marker", "")
+    done(page)
 
     VL = "sensor.evcc_openwb_vehicle_limit_soc"
     vmark = lambda page: page.evaluate("window.__card.shadowRoot.querySelector('.vehicle-block[data-vehicle=ex30] .soc-vehicle-limit-marker')?.style.left ?? null")
