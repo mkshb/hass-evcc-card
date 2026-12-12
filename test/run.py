@@ -291,6 +291,22 @@ def render_smoke(browser, port, t):
                 f"{mode}: a missing value shows no 0 % and no NaN", f"{found} {'; '.join(errors)[:120]} {txt[:240]}")
         done(page)
 
+    # A lifetime counter without a number reads as a dash, not 0,0 kWh; a
+    # missing counter keeps its row hidden.
+    t.group("render - energy totals without a value")
+    page = new_page(browser, 480, 1800)
+    errors = open_card(page, port, config={"mode": "site"}, set={"sensor.evcc_pv_0_energy": "unavailable", "sensor.evcc_pv_energy": "unavailable"})
+    rows = page.evaluate("""() => [...window.__card.shadowRoot.querySelectorAll('.site-row')]
+      .filter(r => r.dataset.moreInfo && /_energy$/.test(r.dataset.moreInfo)).map(r => r.querySelector('.site-row-pw').textContent.trim())""")
+    t.check(not errors and rows == ["–"], "an unavailable counter shows a dash", f"{rows} {errors}")
+    done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "site"})
+    rows = page.evaluate("""() => [...window.__card.shadowRoot.querySelectorAll('.site-row')]
+      .filter(r => r.dataset.moreInfo && /_energy$/.test(r.dataset.moreInfo)).map(r => r.querySelector('.site-row-pw').textContent.trim())""")
+    t.check(len(rows) == 1 and rows[0].endswith(" kWh") and rows[0] != "0,0 kWh" and rows[0] != "0.0 kWh", "a counter with a value shows it in kWh", str(rows))
+    done(page)
+
     # The loadpoints are named with evcc's title wherever a mode lists them
     # (_loadpointTitle), not with the slug of their entity ids.
     t.group("render - loadpoint titles")

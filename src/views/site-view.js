@@ -11,7 +11,13 @@ export const siteView = {
       const unit = unitStr(this._hass, id);
       return unit === "kW" ? raw : raw / 1000;
     };
-    const kwh = id => id ? parseFloat(stateVal(this._hass, id)) || 0 : null;
+    // A counter reading: null without the entity (its row stays hidden), NaN
+    // while it has no number (unavailable), which reads as a dash, not 0 kWh.
+    const kwh = id => {
+      if (!id) return null;
+      const v = parseFloat(stateVal(this._hass, id));
+      return Number.isFinite(v) ? v : NaN;
+    };
 
     const nameFromEntity = (entityId) => entityId ? (attr(this._hass, entityId, "title") ?? null) : null;
     const pvSources = this._liveSources(site, "pv", "power", "energy").map(s => ({
@@ -59,9 +65,8 @@ export const siteView = {
     const useWatt = Math.max(totalIn, totalOut) < 1;
     const fmtPow  = v => useWatt ? `${Math.round(v * 1000)} W` : `${fmt(v)} kW`;
     const fmtKw   = v => `${fmt(v)} kW`;
-    const fmtKwh  = v => v === null ? "–" : `${fmt(v)} kWh`;
+    const fmtKwh  = v => v === null || !Number.isFinite(v) ? "–" : `${fmt(v)} kWh`;
 
-    const batterySoc = kwh(site.battery_soc);
     // Lifetime meter readings; kwh() yields null for a missing entity and the
     // matching row below stays hidden.
     const gridKwh    = kwh(site.grid_energy);
