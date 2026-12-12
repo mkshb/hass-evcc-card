@@ -4858,6 +4858,9 @@ def disabled_entities(browser, port, t):
         t.check(btn not in listed(), f"not listed for {why}", json.dumps(listed()))
     mount({"mode": "site"})
     t.check(ed('ha-form [data-name="hide_disabled_hint"]').count() == 0, "a mode without a triangle has no switch for it", "")
+    for mode in ("plan", "battery", "optimizer", "vehicle", "compact"):
+        mount({"mode": mode})
+        t.check(ed('ha-form [data-name="hide_disabled_hint"]').count() == 1, f"the {mode} mode draws a triangle and has the switch", "")
     mount({"mode": "loadpoint"})
     t.check(ed('ha-form details[data-section="section_content"] [data-name="hide_disabled_hint"]').count() == 1,
             "the switch for the triangle sits in the content panel", "")

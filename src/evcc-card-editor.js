@@ -724,7 +724,7 @@ export class EvccCardEditor extends HTMLElement {
         { label: this._t("editorHideSettingsTitle"), helper: this._t("editorHideSettingsHint"), section: "content" }));
     }
     // The switch for the warning triangle, in the modes that draw one.
-    if (["loadpoint", "compact", "battery", "optimizer", "vehicle"].includes(mode)) {
+    if (["loadpoint", "compact", "plan", "battery", "optimizer", "vehicle"].includes(mode)) {
       fields.push(flag("hide_disabled_hint", { label: this._t("editorHideDisabledHint"), section: "content" }));
     }
     if (showSiteDetails) {
