@@ -1245,6 +1245,14 @@ def stats_period(browser, port, t):
     t.check(label() == "Juli 2025" and prev.is_disabled() and not errors, "at the month of the first session the stepper stops", f"{label()}, prev disabled={prev.is_disabled()}")
     page.locator(in_card('.stats-period-tab[data-scope="year"]')).click(); page.wait_for_timeout(100)
     t.check(label() == "2025" and prev.is_disabled(), "the year scope steps whole years from the same selection", label())
+    # The axis of small values: a step below 1 gets the decimals it needs, so
+    # no two lines read the same, in the decimal mark of the language.
+    axis = page.evaluate("""() => { const c = window.__card;
+      const b = v => ({ total: v, seg: { total: v }, tick: false, labelStr: "", labelFull: "" });
+      const html = c._renderSessionChart([b(0.12), b(0.07)], "cost", "EUR");
+      const d = document.createElement("div"); d.innerHTML = html;
+      return [...d.querySelectorAll("svg text")].map(e => e.textContent).filter(s => /^[0-9]/.test(s)); }""")
+    t.check(axis == ["0,00", "0,05", "0,10", "0,15"], "an axis step of 0.05 reads 0,00 0,05 0,10 0,15", str(axis))
     done(page)
 
 
