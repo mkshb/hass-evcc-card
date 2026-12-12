@@ -385,12 +385,17 @@ export const batteryView = {
           .map(p => ({ t: p.t, v: parseFloat(p.s) }))
           .filter(p => !isNaN(p.v)), HIST_STEP);
         // Keep the cache bounded: paging through 30 days leaves 30 windows.
-        const keys = Object.keys(this._battHistCache);
-        if (keys.length > 40) for (const k of keys.slice(0, keys.length - 40)) delete this._battHistCache[k];
-        this._battHistCache[key] = { ts: Date.now(), points: pts };
+        // The ones fetched longest ago go first, never one that reaches "now"
+        // (the chart comes back to it), and a refetched window counts as new.
+        const cache = this._battHistCache;
+        delete cache[key];
+        const old = Object.keys(cache).filter(k => !(cache[k].end >= Date.now() - HOUR)).sort((a, b) => cache[a].ts - cache[b].ts);
+        const over = Object.keys(cache).length + 1 - 40;
+        for (const k of old.slice(0, Math.max(0, over))) delete cache[k];
+        cache[key] = { ts: Date.now(), points: pts, end };
       }).catch(e => {
         console.warn("[evcc-card] history failed:", e?.message || e);
-        this._battHistCache[key] = { ts: Date.now(), points: [] };
+        this._battHistCache[key] = { ts: Date.now(), points: [], end };
       }).finally(() => {
         delete this._battHistInflight[key];
         this._render();

@@ -5401,6 +5401,22 @@ def battery_mode(browser, port, t):
             "hide_soc_chart: status with highest/lowest and the settings tabs stay")
     done(page)
 
+    # The history cache stays bounded, the window that reaches "now" in it:
+    # paging through many days drops the windows fetched longest ago.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="battery")
+    got = page.evaluate("""async () => { const c = window.__card, H = 3600e3, now = Date.now();
+      const live = `sensor.evcc_battery_soc|${Math.floor(c._battWindow(false).start / H)}`;
+      for (let i = 0; i < 45; i++) c._battHistCache[`sensor.old|${i}`] = { ts: now - 1000 + i, points: [], end: now - (i + 2) * 24 * H };
+      c._battHistCache[live].mark = 1;
+      c._battHistory('sensor.evcc_battery_soc', now - 10 * 24 * H, now - 8 * 24 * H);
+      await new Promise(r => setTimeout(r, 300));
+      const keys = Object.keys(c._battHistCache);
+      return { live: c._battHistCache[live]?.mark === 1, n: keys.length, oldest: keys.includes('sensor.old|0'), newest: keys.includes('sensor.old|44') }; }""")
+    t.check(got["live"] and got["n"] <= 40 and not got["oldest"] and got["newest"],
+            "a full cache drops the windows fetched longest ago and keeps the one reaching now", json.dumps(got))
+    done(page)
+
     # A window in the past: the recorder lists changes only, the last one
     # holds to the end of the window, so the line runs there, not to the
     # moment of that change.
