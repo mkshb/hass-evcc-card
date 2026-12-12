@@ -65,9 +65,15 @@ export const listeners = {
       });
     });
 
+    // From the empty state into the debug view, as the warning triangle does
+    // (_attachDisabledListeners): the card it left is the way back, and its
+    // configuration is what the view reports. Both end with the way back and
+    // with a new configuration (setConfig).
     this._fresh('[data-action="open-debug"]').forEach(btn => {
       btn.addEventListener("click", () => {
-        this._origConfig = { ...this._config };
+        this._debugReturn    = this._config;
+        this._debugFromEmpty = true;
+        this._debugCopy      = null;
         this._config = { ...this._config, mode: "debug" };
         this._lastRenderKey = null;
         this._render();

@@ -227,9 +227,9 @@ export const debugView = {
           </li>`;
         }).join("")}</ul>`;
 
-    const cfgSource = this._origConfig || this._debugReturn || this._config;
+    const cfgSource = this._debugReturn || this._config;
     const cfgYaml = this._formatConfigYaml(cfgSource, this._debugMask === true);
-    const cfgNote = this._origConfig
+    const cfgNote = this._debugFromEmpty && this._debugReturn
       ? `<div class="debug-cfg-note">${this._t("debugCfgFromEmptyState")}</div>`
       : "";
 
@@ -480,9 +480,9 @@ ${this._renderDisabledSection()}
     }
     for (const [key, n] of Object.entries(byFeature)) out.push(`- \`${key}\`${n > 1 ? ` ×${n}` : ""}`);
     out.push(``);
-    out.push(`**Card configuration**${this._origConfig ? " *(restored from empty state)*" : ""}`);
+    out.push(`**Card configuration**${this._debugFromEmpty && this._debugReturn ? " *(restored from empty state)*" : ""}`);
     out.push("```yaml");
-    out.push(this._formatConfigYaml(this._origConfig || this._debugReturn || this._config, maskNames));
+    out.push(this._formatConfigYaml(this._debugReturn || this._config, maskNames));
     out.push("```");
     out.push(``);
     out.push(`**Translations**`);

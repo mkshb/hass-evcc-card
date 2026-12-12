@@ -6367,9 +6367,32 @@ def forecast_mode(browser, port, t):
     done(page)
 
 
+def debug_view(browser, port, t):
+    """The debug view: the way in from the empty state and back, what it lists
+    as orphan, a loadpoint disabled in evcc, open lists through a render."""
+    t.group("debug - from the empty state and back")
+    page = new_page(browser, 480, 1600)
+    errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "gibtsnicht"})
+    page.locator(in_card('button[data-action="open-debug"]')).click(); settle(page)
+    t.check(page.locator(in_card(".debug-back")).count() == 1 and page.locator(in_card(".debug-cfg-note")).count() == 1 and not errors,
+            "the empty state leads into the debug view with the way back and the note on the configuration", "")
+    t.check("loadpoint: gibtsnicht" in page.evaluate("window.__card._buildDebugReport(false)"),
+            "the report names the configuration of the card it came from", "")
+    page.evaluate("() => window.__card.shadowRoot.querySelector('.debug-back')?.click()"); settle(page)
+    t.check(page.locator(in_card('button[data-action="open-debug"]')).count() == 1 and page.locator(in_card(".debug-section")).count() == 0,
+            "back: the card as it was", "")
+    page.evaluate("() => window.__card.shadowRoot.querySelector('button[data-action=\"open-debug\"]')?.click()"); settle(page)
+    page.evaluate("() => { const c = window.__card; c.setConfig({ mode: 'debug' }); c._lastRenderKey = null; c._render(); }"); settle(page)
+    rep = page.evaluate("window.__card._buildDebugReport(false)")
+    t.check(page.locator(in_card(".debug-back")).count() == 0 and page.locator(in_card(".debug-cfg-note")).count() == 0
+            and "gibtsnicht" not in rep and "restored from empty state" not in rep,
+            "a new configuration ends the way back and the note", rep.split("**Card configuration**")[-1][:120])
+    done(page)
+
+
 GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
-          "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height}
+          "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view}
 
 
 # The groups that take longest go to the workers first, so the run is not left

@@ -179,8 +179,9 @@ export const disabledEntities = {
     // Into the debug view, and back to the card the triangle sat in.
     this._fresh("[data-open-disabled]").forEach(btn => {
       btn.addEventListener("click", () => {
-        this._debugReturn = this._config;
-        this._debugCopy   = null;
+        this._debugReturn    = this._config;
+        this._debugFromEmpty = false;
+        this._debugCopy      = null;
         this._config = { ...this._config, mode: "debug" };
         this._lastRenderKey = null;
         this._render();
@@ -190,8 +191,9 @@ export const disabledEntities = {
     this._fresh(".debug-back").forEach(btn => {
       btn.addEventListener("click", () => {
         this._config = this._debugReturn || this._config;
-        this._debugReturn = null;
-        this._debugCopy   = null;
+        this._debugReturn    = null;
+        this._debugFromEmpty = false;
+        this._debugCopy      = null;
         this._lastRenderKey = null;
         this._render();
       });

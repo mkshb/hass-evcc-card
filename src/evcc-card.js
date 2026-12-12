@@ -44,7 +44,8 @@ export class EvccCard extends HTMLElement {
     this._renamedEntities  = {};          // id ha-evcc created -> id it carries now (detectIntegration)
     this._registryRead     = false;       // whether the registry could be read (needs an administrator)
     this._enabling      = {};     // entity id -> outcome of enabling it from the card (disabled-entities.js)
-    this._debugReturn   = null;   // the config the warning triangle left for the debug view
+    this._debugReturn   = null;   // the config the warning triangle or the empty state left for the debug view
+    this._debugFromEmpty = false; // that card showed nothing (the empty state), the view says so
     this._debugCopy     = null;   // the copy note and the report field, see _attachDebugListeners
     this._renderTimer   = null;
     this._lastRenderKey = null;
@@ -408,8 +409,9 @@ export class EvccCard extends HTMLElement {
     // the one it had and Home Assistant shows its error card with the reason.
     validateCardConfig(config);
     this._config = config || {};
-    this._debugReturn = null;
-    this._debugCopy   = null;
+    this._debugReturn    = null;
+    this._debugFromEmpty = false;
+    this._debugCopy      = null;
     this._syncIntegrationInstance();
     // The stats mode opens on the most recent month when nothing is
     // configured; `none` only hides the footer, so the full view shows that
