@@ -90,8 +90,17 @@ def demo_vehicles():
 # 0.316 normalizes to "smart"). The garage is the one the round trip flips, so
 # it starts off.
 DEMO_MODES = {"Carport": "smart", "Garage": "off", "Heat pump": "smart"}
-# and the vehicles it plugs in
-DEMO_VEHICLES = {"Carport": "vehicle_1", "Garage": "vehicle_2"}
+# and the vehicles it plugs in, by title: the demo keeps its vehicles in evcc's
+# database (db:16, ...), a fresh demo may number them differently. The third
+# one stays parked, the vehicle switch moves it to the Garage and back.
+DEMO_VEHICLES = {"Carport": "blue e-Golf", "Garage": "white Model 3"}
+SPARE_VEHICLE = "green Honda e"
+
+
+def vehicle_name(title, vehicles=None):
+    """evcc's name of the demo vehicle with this title (db:17), None without one."""
+    vehicles = vehicles if vehicles is not None else demo_vehicles()
+    return next((name for name, (t, _) in vehicles.items() if t == title), None)
 
 
 def reset_demo():
@@ -104,8 +113,9 @@ def reset_demo():
         if lp.get("solarShare") not in (None, 1):
             evcc(f"loadpoints/{i}/solarshare/1", "POST")
     st = evcc_state()
+    vehicles = {name: (v["title"], slugify(v["title"])) for name, v in (st.get("vehicles") or {}).items()}
     for idx, title, _ in demo_loadpoints():
-        name = DEMO_VEHICLES.get(title)
+        name = vehicle_name(DEMO_VEHICLES.get(title), vehicles)
         if name and st["loadpoints"][idx - 1].get("vehicleName") != name:
             evcc(f"loadpoints/{idx}/vehicle/{name}", "POST")
     # no charge plans left over from a run that broke off
@@ -359,7 +369,8 @@ def vehicle_view(page, t):
     t.check(all(titles[slug] == title for title, slug in vehicles.values()),
             "each block carries the evcc title, read off the ha-evcc vehicle device", json.dumps(titles, ensure_ascii=False))
 
-    for lp_title, name in DEMO_VEHICLES.items():
+    for lp_title, vtitle in DEMO_VEHICLES.items():
+        name = vehicle_name(vtitle, vehicles)
         idx, lp_slug = lps[lp_title]
         lp = st["loadpoints"][idx - 1]
         title, slug = vehicles[name]
@@ -373,7 +384,7 @@ def vehicle_view(page, t):
                 f"{title}: plugged in at {lp_title}, badge and charge level from the loadpoint",
                 f"lp={b.get('lp')} badge={b.get('badge')} soc={got_soc} (HA {soc_txt})")
         t.check(b.get("plan") is not None, f"{title}: the folded charge plan line of {lp_title}", str(b.get("plan")))
-    plugged = {vehicles[name][1] for name in DEMO_VEHICLES.values()}
+    plugged = {slugify(vtitle) for vtitle in DEMO_VEHICLES.values()}
     parked = [slug for _, slug in vehicles.values() if slug not in plugged]
     t.check(all(blocks.get(slug, {}).get("plan") is None for slug in parked),
             "a vehicle at no loadpoint has no charge plan line", json.dumps({slug: blocks.get(slug, {}).get("plan") for slug in parked}))
@@ -382,7 +393,7 @@ def vehicle_view(page, t):
     # again, the same path as in the plan mode.
     from datetime import datetime, timedelta, timezone
     from zoneinfo import ZoneInfo
-    name = DEMO_VEHICLES["Garage"]
+    name = vehicle_name(DEMO_VEHICLES["Garage"], vehicles)
     title, slug = vehicles[name]
     plan = lambda: (evcc_state().get("vehicles") or {}).get(name, {}).get("plan")
     page.locator(f'evcc-card .vehicle-block[data-vehicle="{slug}"] [data-vehicle-fold="plan"]').click()
@@ -469,29 +480,38 @@ def vehicle_switch(page, t):
     t.group("e2e vehicle switch - a vehicle changes loadpoint")
     garage = next(((i, s) for i, title, s in demo_loadpoints() if title == "Garage"), None)
     vehicles = demo_vehicles()
-    if not garage or not {"vehicle_2", "vehicle_3", "vehicle_4"} <= set(vehicles):
-        t.fail("the demo has a Garage and vehicle_2..4", f"{garage} {sorted(vehicles)}")
+    home, spare = vehicle_name(DEMO_VEHICLES["Garage"], vehicles), vehicle_name(SPARE_VEHICLE, vehicles)
+    if not garage or not home or not spare:
+        t.fail(f"the demo has a Garage, {DEMO_VEHICLES['Garage']} and {SPARE_VEHICLE}", f"{garage} {sorted(v[0] for v in vehicles.values())}")
         return
     idx, slug = garage
     at_garage = lambda: evcc_state()["loadpoints"][idx - 1].get("vehicleName")
     reset_demo()
 
+    # The plan block waits for HA to report the vehicle picked (locked
+    # meanwhile), then shows it, free again.
     open_view(page, "plan")
-    select = page.locator(f'evcc-card .plan-block[data-lp="{slug}"] select.plan-vehicle-select')
+    block = page.locator(f'evcc-card .plan-block[data-lp="{slug}"]')
+    select = block.locator("select.plan-vehicle-select")
     t.check(select.count() == 1, "the Garage plan block has its vehicle select", f"{select.count()}")
-    select.select_option("vehicle_4")
-    got = wait_for(lambda: at_garage() == "vehicle_4" and "vehicle_4", timeout=20)
-    t.check(got == "vehicle_4", "a vehicle picked in the card arrives at evcc (card -> HA -> ha-evcc -> evcc)", f"evcc={at_garage()}")
+    select.select_option(spare)
+    got = wait_for(lambda: at_garage() == spare and spare, timeout=20)
+    t.check(got == spare, "a vehicle picked in the card arrives at evcc (card -> HA -> ha-evcc -> evcc)", f"evcc={at_garage()}")
+    free = wait_for(lambda: select.input_value() == spare and not block.locator("button.plan-btn.save").is_disabled() and "free", timeout=20)
+    t.check(free == "free", f"the plan block shows {SPARE_VEHICLE} once HA reports it, free to plan",
+            f"select={select.input_value()} save disabled={block.locator('button.plan-btn.save').is_disabled()}")
 
-    evcc(f"loadpoints/{idx}/vehicle/vehicle_3", "POST")
+    new, old = vehicles[home][1], vehicles[spare][1]
     open_view(page, "vehicle")
-    new, old = vehicles["vehicle_3"][1], vehicles["vehicle_2"][1]
+    there = wait_for(lambda: (b := vehicle_blocks(page)) and b.get(old, {}).get("lp") == "Garage" and b, timeout=40)
+    t.check(bool(there), f"the vehicle view shows {SPARE_VEHICLE} at the Garage", json.dumps({k: v.get("lp") for k, v in (there or vehicle_blocks(page)).items()}, ensure_ascii=False))
+    evcc(f"loadpoints/{idx}/vehicle/{home}", "POST")
     moved = wait_for(lambda: (b := vehicle_blocks(page)) and b.get(new, {}).get("lp") == "Garage" and b, timeout=40)
-    t.check(bool(moved), f"a vehicle evcc assigns shows the Garage in its block ({vehicles['vehicle_3'][0]})",
+    t.check(bool(moved), f"a vehicle evcc assigns shows the Garage in its block ({vehicles[home][0]})",
             json.dumps({k: v.get("lp") for k, v in (moved or vehicle_blocks(page)).items()}, ensure_ascii=False))
     b = moved or vehicle_blocks(page)
     t.check(b.get(old, {}).get("lp") is None and b.get(old, {}).get("badge") == "Nicht verbunden",
-            f"and {vehicles['vehicle_2'][0]}, no longer there, is not connected", json.dumps(b.get(old, {}), ensure_ascii=False)[:200])
+            f"and {vehicles[spare][0]}, no longer there, is not connected", json.dumps(b.get(old, {}), ensure_ascii=False)[:200])
     t.check(not ERRORS, "no card errors", "; ".join(ERRORS)[:200])
     reset_demo()
 
@@ -507,7 +527,7 @@ def charge_plan(page, t):
         t.fail("the demo has a Garage loadpoint", str(demo_loadpoints()))
         return
     idx, slug = garage
-    name = DEMO_VEHICLES["Garage"]
+    name = vehicle_name(DEMO_VEHICLES["Garage"])
     plan = lambda: (evcc_state().get("vehicles") or {}).get(name, {}).get("plan")
     reset_demo()
     open_view(page, "plan")
@@ -658,7 +678,7 @@ def vehicle_pictures(page, t):
         got = wait_for(lambda: (lambda g: all((g.get(s) or {}).get("src") == w for s, w in want.items()) and g)(shown()), timeout=30) or shown()
         t.check(all((got.get(s) or {}).get("src") == w and got[s]["loaded"] for s, w in want.items()),
                 "each vehicle shows the picture of its state at evcc's loadpoints", json.dumps({"want": want, "got": got}))
-        white = next(slug for name, (_, slug) in vehicles.items() if name == DEMO_VEHICLES["Garage"])
+        white = slugify(DEMO_VEHICLES["Garage"])
         pic = lambda: (shown().get(white) or {}).get("src")
         t.check(pic() == PICS["vehicle_image_connected"], "the Garage vehicle, plugged in and off: the picture at the charge point", str(pic()))
         evcc(f"loadpoints/{idx}/mode/now", "POST")
