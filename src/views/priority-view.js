@@ -36,15 +36,16 @@ export const priorityView = {
       return Math.min(it.max, Math.max(it.min, raw));
     };
 
-    const lastApplied = this._priorityDraft.lastApplied || {};
+    // A value just applied reads as current until HA answers: the write is
+    // noted (_expect in actions.js) and the render sees the noted value. It
+    // ends when HA reports something, the call fails or the note expires, so a
+    // value evcc did not take shows as changed again.
     let dirty = false;
     const rowsHtml = order.map((lp, idx) => {
       const it = byLp[lp];
       const target = targetFor(idx, it);
       const noEnt = !it.priorityEnt;
-      let changed = !noEnt && target !== it.currentValue;
-      // Optimistic suppress: we just wrote `target` via Apply but HA state hasn't propagated yet
-      if (changed && lastApplied[lp] === target) changed = false;
+      const changed = !noEnt && target !== it.currentValue;
       if (changed) dirty = true;
       const targetDisplay = noEnt
         ? `<span class="priority-no-ent">${this._t("priorityNoEntity")}</span>`
@@ -83,7 +84,6 @@ export const priorityView = {
     const order = this._priorityDraft.order;
     const N = order.length;
     const changes = [];
-    const lastApplied = {};
     order.forEach((lp, idx) => {
       const pid = visible[lp]?.priority;
       if (!pid) return;
@@ -91,14 +91,14 @@ export const priorityView = {
       const max = attr(this._hass, pid, "max") ?? Infinity;
       const min = attr(this._hass, pid, "min") ?? 0;
       const target = Math.min(max, Math.max(min, N - 1 - idx));
-      lastApplied[lp] = target;
       if (isNaN(raw) || raw !== target) changes.push({ pid, target });
     });
     if (!changes.length) return;
-    this._priorityDraft.lastApplied = lastApplied;
+    // The writes note their values first, so this render already shows them.
+    const calls = changes.map(c => this._setNumberValue(c.pid, c.target));
     this._lastRenderKey = null;
     this._render();
-    await Promise.all(changes.map(c => this._setNumberValue(c.pid, c.target)));
+    await Promise.all(calls);
   },
 
   _attachPriorityListeners() {

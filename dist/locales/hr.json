@@ -413,6 +413,7 @@
   "debugFound": "Pronađeno",
   "debugLoaded": "Učitano",
   "debugEntities": "entiteta",
+  "debugLpDisabled": "onemogućeno u evcc-u",
   "debugOrphan": "siroče",
   "debugOrphanHint": "Izgleda kao loadpoint, ali bez `charge_power` entiteta — obično brojilo ili uređaj s nestandardnim imenom.",
   "debugRequired": "Obavezni entiteti po načinu",

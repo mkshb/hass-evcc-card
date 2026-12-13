@@ -505,14 +505,16 @@ export const loadpointView = {
     const socBased = this._socBasedCharging(ents);
     const socV  = numVal(this._hass, ents.vehicle_soc);
     const soc   = socBased && ents.vehicle_soc ? socV ?? 0 : null;
-    const range = socBased && ents.vehicle_range
-      ? Math.round(parseFloat(stateVal(this._hass, ents.vehicle_range))) : null;
+    // A value without a number reads as a dash (NaN km before), a limit
+    // without one draws no marker.
+    const rangeV = socBased && ents.vehicle_range ? numVal(this._hass, ents.vehicle_range) : null;
+    const range  = socBased && ents.vehicle_range ? (rangeV === null ? "–" : Math.round(rangeV)) : null;
     const kwh     = id => { const v = id ? parseFloat(stateVal(this._hass, id)) : NaN; return v > 0 ? v : 0; };
     const charged = socBased ? null : kwh(ents.charged_energy || ents.session_energy);
     const energyLimit = kwh(ents.limit_energy);
     const energyMax   = Math.max(kwh(ents.plan_energy), energyLimit, charged ?? 0);
-    const limit  = ents.limit_soc ? parseFloat(stateVal(this._hass, ents.limit_soc))  : null;
-    const minSoc = ents.min_soc   ? parseFloat(stateVal(this._hass, ents.min_soc))    : null;
+    const limit  = ents.limit_soc ? numVal(this._hass, ents.limit_soc) : null;
+    const minSoc = ents.min_soc   ? numVal(this._hass, ents.min_soc)   : null;
     const vehLimit = this._vehicleLimit(ents);
     const fillBg  = soc !== null ? socFillGradient(soc, minSoc ?? 0, limit ?? 100) : "var(--evcc-blue)";
     const trackBg = socTrackBg(minSoc ?? 0, limit ?? 100);
@@ -598,9 +600,10 @@ export const loadpointView = {
         })
       : null;
 
-    // Fallback: offeredCurrent (without phase current sensors)
+    // Fallback: offeredCurrent (without phase current sensors); without a
+    // number a dash, not "unavailable A".
     const current = !hasPhaseCurrents && ents.charge_current
-      ? stateVal(this._hass, ents.charge_current) : null;
+      ? (numVal(this._hass, ents.charge_current) === null ? "–" : stateVal(this._hass, ents.charge_current)) : null;
 
     // Phasen-Label nur wenn keine Einzelwerte sichtbar
     const phases = !hasPhaseCurrents && ents.phases_active
@@ -774,12 +777,13 @@ export const loadpointView = {
   // _attachListeners() after every render.
   _attachLoadpointListeners() {
     // The vehicle select in the header: evcc assigns the vehicle, the plan
-    // block below follows it (_renderPlanBlock resets its inputs).
+    // block below waits for HA to report it and then fills anew, its preview
+    // included (`picking` in _renderPlanBlock).
     this._fresh("select.vehicle-select").forEach(sel => {
       sel.addEventListener("change", () => {
+        this._cancelPlanPreview(sel.dataset.lp);
         this._setSelectOption(sel.dataset.entity, sel.value);
         this._lastRenderKey = null; this._render();
-        if (this._planState[sel.dataset.lp]) this._requestPlanPreview(sel.dataset.lp);
       });
     });
     this._fresh("[data-lp-current-toggle]").forEach(btn => {
@@ -807,6 +811,9 @@ export const loadpointView = {
       chip.addEventListener("click", (e) => {
         e.stopPropagation();
         const lpName = chip.dataset.lpSmartCostOpen;
+        // compact mode: the limit sits in the settings tab, switch to it
+        const tab = chip.closest("[data-lp-compact]")?.querySelector('button.compact-tab[data-tab="1"]');
+        if (tab && !tab.classList.contains("active")) tab.click();
         const block  = this.shadowRoot.querySelector(`[data-lp-current="${lpName}"]`);
         if (!block) return;
         const body = block.querySelector(".current-block-body");

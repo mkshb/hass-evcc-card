@@ -128,14 +128,16 @@ export const disabledEntities = {
   },
 
   // The site-level DISABLED_NEEDED entities the battery mode would use, for the
-  // triangle in its header.
-  _siteNeededDisabled(site) {
+  // triangle in its header. The optimizer's ones count in the battery mode
+  // while evcc forecasts the home battery; `anyPlan` (the optimizer mode)
+  // counts them for every plan evcc delivers, one for vehicles only as well.
+  _siteNeededDisabled(site, anyPlan = false) {
     const prefix = this._getPrefix();
     return DISABLED_NEEDED.filter(n => {
       if (!n.site) return false;
       const eid = `${n.domain}.${prefix}${n.suffix}`;
       if (!this._isEntityDisabled(eid) || (this._enabling[eid] && this._enabling[eid].status !== "failed")) return false;
-      if (n.optimizer && !this._battForecast()) return false;
+      if (n.optimizer && !(anyPlan ? this._wsOptimizer()?.data?.evopt : this._battForecast())) return false;
       return !n.needs || !!site[n.needs.split(".")[1]];
     });
   },
@@ -179,8 +181,9 @@ export const disabledEntities = {
     // Into the debug view, and back to the card the triangle sat in.
     this._fresh("[data-open-disabled]").forEach(btn => {
       btn.addEventListener("click", () => {
-        this._debugReturn = this._config;
-        this._debugCopy   = null;
+        this._debugReturn    = this._config;
+        this._debugFromEmpty = false;
+        this._debugCopy      = null;
         this._config = { ...this._config, mode: "debug" };
         this._lastRenderKey = null;
         this._render();
@@ -190,8 +193,9 @@ export const disabledEntities = {
     this._fresh(".debug-back").forEach(btn => {
       btn.addEventListener("click", () => {
         this._config = this._debugReturn || this._config;
-        this._debugReturn = null;
-        this._debugCopy   = null;
+        this._debugReturn    = null;
+        this._debugFromEmpty = false;
+        this._debugCopy      = null;
         this._lastRenderKey = null;
         this._render();
       });

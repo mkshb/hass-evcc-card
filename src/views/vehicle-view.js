@@ -42,6 +42,12 @@ function rememberPicture(source, patch) {
   } catch (e) { /* the picture still works, only later */ }
 }
 
+// The address of an image entity's picture without its access token
+// (`?token=...`), which Home Assistant rotates.
+function pictureKey(url) {
+  return url.replace(/([?&])token=[^&]*&?/, "$1").replace(/[?&]$/, "");
+}
+
 // How many open doors or warnings get a chip of their own before the rest is summed up.
 const MAX_CHIPS = 4;
 
@@ -172,14 +178,21 @@ export const vehicleView = {
     // else the newer of ha-evcc's configvehicle reading and the target of the
     // vehicle's device. evcc reports a limit of 0 for a vehicle that has none.
     const num = id => { const v = id ? parseFloat(stateVal(this._hass, id)) : NaN; return v > 0 ? v : null; };
-    const limitSoc = lp ? num(lp.ents.effective_limit_soc) : num(vehicle.limit_soc);
+    // The loadpoint's value while it has one (0 included: no limit), evcc's
+    // setting of the vehicle when the loadpoint's entity is missing or has no
+    // number (disabled, unavailable).
+    const atLp = (lpId, vehicleId) => {
+      const v = lpId ? parseFloat(stateVal(this._hass, lpId)) : NaN;
+      return Number.isFinite(v) ? (v > 0 ? v : null) : num(vehicleId);
+    };
+    const limitSoc = lp ? atLp(lp.ents.effective_limit_soc, vehicle.limit_soc) : num(vehicle.limit_soc);
     const carLimit = lp?.connected ? (lp.ents.vehicle_limit_soc ? { value: this._vehicleLimit(lp.ents), entityId: lp.ents.vehicle_limit_soc } : null)
       : this._vehicleValue({ vehicle: vehicle.vehicle_limit_soc, device: roles.target_soc, min: 0 });
     // The same limit twice is one marker, evcc's.
     const carLimitSoc = carLimit?.value != null && carLimit.value !== limitSoc ? carLimit.value : null;
     // evcc's minimum charge of the vehicle: amber up to it, as at the loadpoint,
     // from the same place as evcc's limit.
-    const minSoc = lp ? num(lp.ents.min_soc) : num(vehicle.min_soc);
+    const minSoc = lp ? atLp(lp.ents.min_soc, vehicle.min_soc) : num(vehicle.min_soc);
 
     // What the vehicle is doing. evcc knows about its own loadpoints and leads
     // there; everything else (driving, charging somewhere else) only the
@@ -273,14 +286,18 @@ export const vehicleView = {
   // without one the block goes on without a picture. A media item still being
   // resolved holds its place, so the picture does not switch on the way; one
   // that could not be resolved lets the next one stand in meanwhile.
+  // `key` is what the height is kept under: the source, for the picture of an
+  // image entity without its access token, which Home Assistant changes every
+  // few minutes (a new key each time would lose the height and fill the storage).
   _vehicleImage(roles, state) {
     const fromEntity = roles.image ? this._hass.states[roles.image]?.attributes?.entity_picture : null;
     const sources = [...this._vehicleImageChain(state), fromEntity].filter(v => isMediaSourceId(v) || isVehicleImageUrl(v)).map(v => v.trim());
+    const keyOf = source => source === fromEntity?.trim() ? pictureKey(source) : source;
     for (const source of sources) {
       if (this._vehicleImageFailed[source]) continue;
-      if (!isMediaSourceId(source)) return { source, url: source };
+      if (!isMediaSourceId(source)) return { source, url: source, key: keyOf(source) };
       const url = this._vehicleMediaUrl(source);
-      if (url) return { source, url };
+      if (url) return { source, url, key: source };
       // Not resolvable for now: the next picture stands in until a later
       // attempt succeeds. Still being resolved for the first time: wait.
       if (!this._vehicleMedia[source]?.failedAt) return null;
@@ -347,11 +364,11 @@ export const vehicleView = {
     const image = this._vehicleImage(roles, state);
     this._preloadVehicleImages(image?.url);
     if (!image) return "";
-    const height = readPictures()[image.source]?.height;
+    const height = readPictures()[image.key]?.height;
     const keep   = height > 0 ? ` style="min-height: ${Math.round(height)}px"` : "";
     return `
       <div class="vehicle-image"${keep}>
-        <img src="${escAttr(image.url)}" alt="${escAttr(title)}" data-vehicle-image="${escAttr(image.source)}" decoding="async">
+        <img src="${escAttr(image.url)}" alt="${escAttr(title)}" data-vehicle-image="${escAttr(image.source)}" data-picture-key="${escAttr(image.key)}" decoding="async">
       </div>`;
   },
 
@@ -623,7 +640,8 @@ export const vehicleView = {
       // there the next time.
       const measure = () => {
         const h = Math.round(img.getBoundingClientRect().height);
-        if (h > 0 && readPictures()[img.dataset.vehicleImage]?.height !== h) rememberPicture(img.dataset.vehicleImage, { height: h });
+        const key = img.dataset.pictureKey || img.dataset.vehicleImage;
+        if (h > 0 && readPictures()[key]?.height !== h) rememberPicture(key, { height: h });
       };
       // Measured on every load: the element stays when the picture changes
       // with the state, and each picture keeps its own height.

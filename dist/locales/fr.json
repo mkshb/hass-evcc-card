@@ -413,6 +413,7 @@
   "debugFound": "Trouvé",
   "debugLoaded": "Chargé",
   "debugEntities": "entités",
+  "debugLpDisabled": "désactivé dans evcc",
   "debugOrphan": "orphelin",
   "debugOrphanHint": "Ressemble à un point de charge mais sans entité `charge_power` — généralement un compteur ou appareil avec un nom non standard.",
   "debugRequired": "Entités requises par mode",

@@ -1,4 +1,4 @@
-export const EVCC_CARD_VERSION = "0.10.4";
+export const EVCC_CARD_VERSION = "0.10.5";
 
 // The oldest ha-evcc the card supports: the first release whose WebSocket data
 // API (evcc_intg/capabilities, sessions, plan_preview) also names the evcc index
@@ -143,7 +143,9 @@ export const FEATURES = [
   // evcc's "optimize" (POST /api/optimize), ha-evcc 2026.10.2+, disabled by default there
   { suffix: "optimize",                      domain: "button",        type: "button",      lp: false },
   // evcc's optimizer and its automatic control (off, battery, full), ha-evcc
-  // 2026.11.2+, both disabled by default there; writing needs the evcc password
+  // 2026.11.2+, both disabled by default there. Since ha-evcc 2026.12.2 these
+  // three exist only with the evcc admin password and an active evcc
+  // sponsorship; without them ha-evcc creates none of them, not even disabled.
   { suffix: "optimizer",                     domain: "switch",        type: "toggle",      lp: false },
   { suffix: "optimizer_automatic",           domain: "select",        type: "select",      lp: false },
 ];
@@ -484,15 +486,21 @@ export const HIDEABLE_SETTINGS = [
 ];
 
 // The sliders `slider_steps` can set a step for, with the label keys of the
-// card. ha-evcc provides min and max current as selects, whose slider walks the
-// option list, so a step does not apply to them.
+// card. ha-evcc provides min and max current and the vehicle's min SoC as
+// selects, whose slider walks the option list, so a step does not apply to them.
 export const SLIDER_STEP_KEYS = [
   ["limit_soc",                    "targetSoc"],
-  ["min_soc",                      "minSoc"],
   ["priority",                     "priority"],
   ["smart_cost_limit",             "smartCostLimitPrice"],
   ["smart_feed_in_priority_limit", "feedInPriorityLimit"],
 ];
+
+// The entity a mode cannot do without, as <domain>.<suffix> under the site
+// prefix: without it the mode shows only a note. The debug view reports its
+// status for each mode here (found, disabled, renamed, missing).
+export const MODE_REQUIRED = {
+  battery: ["sensor.battery_soc"],
+};
 
 // ha-evcc entities that are created disabled in the entity registry although a
 // control of the loadpoint card depends on them. While one of them is off, the
@@ -512,13 +520,6 @@ export const SLIDER_STEP_KEYS = [
 //            the vehicle block says so.
 //   site:      a site entity; its triangle sits in the header of the battery mode
 //   optimizer: only while evcc's optimizer delivers a forecast
-// The entity a mode cannot do without, as <domain>.<suffix> under the site
-// prefix: without it the mode shows only a note. The debug view reports its
-// status for each mode here (found, disabled, renamed, missing).
-export const MODE_REQUIRED = {
-  battery: ["sensor.battery_soc"],
-};
-
 export const DISABLED_NEEDED = [
   { domain: "button", suffix: "smart_cost_limit",             hide: "smart_cost_limit",             needs: "number.smart_cost_limit",             what: "disabledWhatSmartCostClear" },
   { domain: "number", suffix: "smart_feed_in_priority_limit", hide: "smart_feed_in_priority_limit",                                               what: "disabledWhatFeedIn" },

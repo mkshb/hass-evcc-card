@@ -333,11 +333,16 @@ export const statisticsView = {
     const numTicks = Math.ceil(maxVal / tickStep), niceMax = tickStep * numTicks;
     const y = v => MT + CH - v / niceMax * CH;
     const txt = (x, yy, anchor, s) => `<text x="${x}" y="${yy}" text-anchor="${anchor}" font-size="7" fill="var(--secondary-text-color,#888)">${s}</text>`;
+    // A step below 1 (0.5, 0.2, 0.05 ...) needs as many decimals as it has,
+    // or its lines would read the same; in the decimal mark of the language.
+    const decimals = tickStep >= 1 ? 0 : Math.max(0, -Math.floor(Math.log10(tickStep) + 1e-9));
+    const tickLabel = val => decimals === 0 ? Math.round(val)
+      : val.toLocaleString(this._statsLang(), { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
     let grid = "";
     for (let i = 0; i <= numTicks; i++) {
       const val = i * tickStep;
       grid += `<line x1="${ML}" x2="${W - MR}" y1="${y(val)}" y2="${y(val)}" stroke="var(--divider-color,#444)" stroke-width="0.5"/>`
-            + txt(ML - 4, y(val) + 3, "end", tickStep >= 1 ? Math.round(val) : val.toFixed(1));
+            + txt(ML - 4, y(val) + 3, "end", tickLabel(val));
     }
     grid += txt(ML - 4, MT - 5, "end", mf.axis);
     const bars = buckets.map((b, i) => {

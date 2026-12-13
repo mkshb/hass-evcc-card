@@ -582,7 +582,8 @@ export class EvccCardEditor extends HTMLElement {
 
     // Instance: the first entry is what the card detects on its own, so picking
     // it drops `prefix` from the config. Loadpoint and vehicle selections belong
-    // to the instance they were made for and are cleared along with the switch.
+    // to the instance they were made for and are cleared along with the switch,
+    // the loadpoints the statistics leave out included.
     const instanceOptions = this._instanceOptions();
     if (instanceOptions) {
       fields.push(pick("prefix", instanceOptions.map(([v, l]) => opt(v, l)), this._getPrefix(), {
@@ -590,6 +591,7 @@ export class EvccCardEditor extends HTMLElement {
         write: v => (this._instances.length > 0 && v === this._instances[0].prefix) ? undefined : v,
         after: next => {
           Object.assign(next, { loadpoint: undefined, loadpoints: undefined, no_plan: undefined, no_pv: undefined, repeating_plan_vehicles: undefined,
+            stats_exclude_loadpoints: undefined,
             vehicle: undefined, vehicles: undefined, vehicle_device: undefined, vehicle_image: undefined,
             vehicle_image_connected: undefined, vehicle_image_charging: undefined, vehicle_entities: undefined });
         },
@@ -724,7 +726,7 @@ export class EvccCardEditor extends HTMLElement {
         { label: this._t("editorHideSettingsTitle"), helper: this._t("editorHideSettingsHint"), section: "content" }));
     }
     // The switch for the warning triangle, in the modes that draw one.
-    if (["loadpoint", "compact", "battery", "optimizer", "vehicle"].includes(mode)) {
+    if (["loadpoint", "compact", "plan", "battery", "optimizer", "vehicle"].includes(mode)) {
       fields.push(flag("hide_disabled_hint", { label: this._t("editorHideDisabledHint"), section: "content" }));
     }
     if (showSiteDetails) {

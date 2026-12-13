@@ -1,5 +1,5 @@
 import { EVCC_CARD_VERSION, FEATURES, HA_EVCC_MIN_VERSION, MODE_REQUIRED } from "../core/constants.js";
-import { discoverEntities, discoverVehicles, disabledCardEntities, installedPrefixes } from "../core/entity-discovery.js";
+import { discoverEntities, discoverVehicles, disabledCardEntities, installedPrefixes, isLoadpointDisabled } from "../core/entity-discovery.js";
 import { escHtml } from "../utils/html.js";
 
 // Config keys that hold loadpoint or vehicle names, masked in the debug report.
@@ -165,6 +165,14 @@ export const debugView = {
     return out.join("\n");
   },
 
+  // The names discoverEntities() files under meters, without the vehicles:
+  // their repeating plan switches end like loadpoint features, but a vehicle
+  // is no orphan, the vehicle mode finds it (discoverVehicles).
+  _orphanGroups(meters, prefix) {
+    const vehicles = this._hass ? discoverVehicles(this._hass, prefix) : {};
+    return Object.keys(meters || {}).filter(name => !vehicles[name]);
+  },
+
   _renderDebugBlock(loadpoints, site, meters) {
     this._prefetchDebugProbes();
     const prefix    = this._getPrefix();
@@ -181,7 +189,7 @@ export const debugView = {
     const coreSite = this._coreSiteSuffixes();
 
     const lpNames    = Object.keys(loadpoints || {});
-    const meterNames = Object.keys(meters || {});
+    const meterNames = this._orphanGroups(meters, prefix);
     const loadedLocales = Object.keys(this._translations || {});
 
     const expectedSite = this._filterIndexedExpected(allSite, site || {});
@@ -194,6 +202,17 @@ export const debugView = {
       ? `<div class="debug-empty">—</div>`
       : `<ul class="debug-list">${lpNames.map(name => {
           const ents     = loadpoints[name];
+          // Disabled in evcc's configuration, ha-evcc keeps only its marker:
+          // nothing is missing, there is nothing to count.
+          if (isLoadpointDisabled(this._hass, ents)) {
+            return `
+            <li>
+              <div class="debug-list-head">
+                <code>${escHtml(name)}</code>
+                ${pill("info", this._t("debugLpDisabled"))}
+              </div>
+            </li>`;
+          }
           const expected = this._filterIndexedExpected(allLp, ents);
           const split    = this._splitCoreOptional(expected, ents, coreLp);
           const coreTone = split.missingCore.length === 0 ? "ok" : "err";
@@ -208,7 +227,7 @@ export const debugView = {
                 ? `<div class="debug-missing"><strong>${this._t("debugMissingCore")}:</strong> <code>${split.missingCore.join(", ")}</code></div>`
                 : ""}
               ${split.missingOpt.length
-                ? `<details class="debug-missing-opt"><summary>${this._t("debugMissingOptional")} (${split.missingOpt.length})</summary><code>${split.missingOpt.slice(0, 20).join(", ")}${split.missingOpt.length > 20 ? `, +${split.missingOpt.length - 20}` : ""}</code></details>`
+                ? `<details class="debug-missing-opt" data-key="lp:${escHtml(name)}"${this._debugOpen?.has(`lp:${name}`) ? " open" : ""}><summary>${this._t("debugMissingOptional")} (${split.missingOpt.length})</summary><code>${split.missingOpt.slice(0, 20).join(", ")}${split.missingOpt.length > 20 ? `, +${split.missingOpt.length - 20}` : ""}</code></details>`
                 : ""}
             </li>`;
         }).join("")}</ul>`;
@@ -227,9 +246,9 @@ export const debugView = {
           </li>`;
         }).join("")}</ul>`;
 
-    const cfgSource = this._origConfig || this._debugReturn || this._config;
+    const cfgSource = this._debugReturn || this._config;
     const cfgYaml = this._formatConfigYaml(cfgSource, this._debugMask === true);
-    const cfgNote = this._origConfig
+    const cfgNote = this._debugFromEmpty && this._debugReturn
       ? `<div class="debug-cfg-note">${this._t("debugCfgFromEmptyState")}</div>`
       : "";
 
@@ -330,7 +349,7 @@ ${this._renderDisabledSection()}
             ${pill("info", `${this._t("debugOptional")} ${siteSplit.foundOpt}/${siteSplit.opt}`)}
           </div>
           ${siteSplit.missingCore.length ? `<div class="debug-suffix-list debug-missing"><strong>${this._t("debugMissingCore")}:</strong> <code>${siteSplit.missingCore.join(", ")}</code></div>` : ""}
-          ${siteSplit.missingOpt.length ? `<details class="debug-missing-opt"><summary>${this._t("debugMissingOptional")} (${siteSplit.missingOpt.length})</summary><code>${siteSplit.missingOpt.slice(0, 24).join(", ")}${siteSplit.missingOpt.length > 24 ? `, +${siteSplit.missingOpt.length - 24}` : ""}</code></details>` : ""}
+          ${siteSplit.missingOpt.length ? `<details class="debug-missing-opt" data-key="site"${this._debugOpen?.has("site") ? " open" : ""}><summary>${this._t("debugMissingOptional")} (${siteSplit.missingOpt.length})</summary><code>${siteSplit.missingOpt.slice(0, 24).join(", ")}${siteSplit.missingOpt.length > 24 ? `, +${siteSplit.missingOpt.length - 24}` : ""}</code></details>` : ""}
         </div>
 
         <div class="debug-section">
@@ -371,7 +390,7 @@ ${this._renderDisabledSection()}
     const coreSite = this._coreSiteSuffixes();
 
     const lpNames    = Object.keys(loadpoints);
-    const meterNames = Object.keys(meters);
+    const meterNames = this._orphanGroups(meters, prefix);
     const meterMask = Object.fromEntries(meterNames.map((n, i) => [n, `meter_${i+1}`]));
     const masks     = this._debugMasks();
     const dispLp    = n => maskNames ? masks.lp(n) : n;
@@ -448,6 +467,10 @@ ${this._renderDisabledSection()}
       out.push(`|---|---|---|---|---|`);
       for (const name of lpNames) {
         const ents     = loadpoints[name];
+        if (isLoadpointDisabled(this._hass, ents)) {
+          out.push(`| \`${dispLp(name)}\` | disabled in evcc | | | |`);
+          continue;
+        }
         const expected = this._filterIndexedExpected(allLp, ents);
         const sp       = this._splitCoreOptional(expected, ents, coreLp);
         const coreMark = sp.missingCore.length === 0 ? "✓" : "✗";
@@ -480,9 +503,9 @@ ${this._renderDisabledSection()}
     }
     for (const [key, n] of Object.entries(byFeature)) out.push(`- \`${key}\`${n > 1 ? ` ×${n}` : ""}`);
     out.push(``);
-    out.push(`**Card configuration**${this._origConfig ? " *(restored from empty state)*" : ""}`);
+    out.push(`**Card configuration**${this._debugFromEmpty && this._debugReturn ? " *(restored from empty state)*" : ""}`);
     out.push("```yaml");
-    out.push(this._formatConfigYaml(this._origConfig || this._debugReturn || this._config, maskNames));
+    out.push(this._formatConfigYaml(this._debugReturn || this._config, maskNames));
     out.push("```");
     out.push(``);
     out.push(`**Translations**`);
@@ -495,6 +518,15 @@ ${this._renderDisabledSection()}
   // Listeners of the debug view: the report copy button and the mask toggle.
   // Called by _attachListeners() after every render.
   _attachDebugListeners() {
+    // Which lists of missing optional entities are open: card state the
+    // template renders (morph.js drops an `open` the markup does not carry),
+    // kept by their key so an open one stays with its loadpoint.
+    this._fresh("details.debug-missing-opt[data-key]").forEach(el => {
+      el.addEventListener("toggle", () => {
+        this._debugOpen ??= new Set();
+        if (el.open) this._debugOpen.add(el.dataset.key); else this._debugOpen.delete(el.dataset.key);
+      });
+    });
     const copyBtn = this._fresh(".debug-copy-btn")[0];
     if (copyBtn) {
       copyBtn.addEventListener("click", async () => {

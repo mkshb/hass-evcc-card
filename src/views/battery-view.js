@@ -357,9 +357,11 @@ export const batteryView = {
 
   // The SoC history from the HA recorder, cached per window (by its start
   // hour, so a window that moves with the clock or with the forecast fetches
-  // anew). Past windows don't change; the one reaching "now" is refetched
-  // every five minutes. When that one moves on at the full hour, the hour
-  // before stands in while the new one loads, so the chart does not blink.
+  // anew). Every window moves with the clock, a paged one too (it ends a day
+  // or more before now); the one reaching "now" is refetched every five
+  // minutes, a past one every hour. When a window moves on at the full hour,
+  // the hour before stands in while the new one loads, so the chart does not
+  // blink.
   // `convert` turns the recorder's states ({ t, s }) into what is cached; the
   // default makes the SoC curve of them.
   _battHistory(entityId, start, end, convert = null) {
@@ -383,20 +385,24 @@ export const batteryView = {
           .map(p => ({ t: p.t, v: parseFloat(p.s) }))
           .filter(p => !isNaN(p.v)), HIST_STEP);
         // Keep the cache bounded: paging through 30 days leaves 30 windows.
-        const keys = Object.keys(this._battHistCache);
-        if (keys.length > 40) for (const k of keys.slice(0, keys.length - 40)) delete this._battHistCache[k];
-        this._battHistCache[key] = { ts: Date.now(), points: pts };
+        // The ones fetched longest ago go first, never one that reaches "now"
+        // (the chart comes back to it), and a refetched window counts as new.
+        const cache = this._battHistCache;
+        delete cache[key];
+        const old = Object.keys(cache).filter(k => !(cache[k].end >= Date.now() - HOUR)).sort((a, b) => cache[a].ts - cache[b].ts);
+        const over = Object.keys(cache).length + 1 - 40;
+        for (const k of old.slice(0, Math.max(0, over))) delete cache[k];
+        cache[key] = { ts: Date.now(), points: pts, end };
       }).catch(e => {
         console.warn("[evcc-card] history failed:", e?.message || e);
-        this._battHistCache[key] = { ts: Date.now(), points: [] };
+        this._battHistCache[key] = { ts: Date.now(), points: [], end };
       }).finally(() => {
         delete this._battHistInflight[key];
         this._render();
       });
     }
     if (cached) return cached.points;
-    const live = end >= Date.now() - HOUR;
-    return (live && this._battHistCache[`${entityId}|${Math.floor(start / HOUR) - 1}`]?.points) || null;
+    return this._battHistCache[`${entityId}|${Math.floor(start / HOUR) - 1}`]?.points || null;
   },
 
   // Time-weighted means per `step`: each state holds until the next one. A
@@ -472,6 +478,18 @@ export const batteryView = {
       if (isOn(this._hass, site.battery_grid_discharge)) {
         future("discharge", "feedin", site.battery_grid_discharge_limit, (v, limit) => v >= limit);
       }
+      // Both at once: evcc charges, "to avoid buying and immediately selling"
+      // (core/site_battery.go), so a future discharge band gives way where a
+      // future charge band lies.
+      const charge = bands.filter(b => b.future && b.kind === "charge");
+      for (const d of bands.filter(b => b.future && b.kind === "discharge")) {
+        let parts = [{ s: d.s, e: d.e }];
+        for (const c of charge) {
+          parts = parts.flatMap(p => c.e <= p.s || c.s >= p.e ? [p]
+            : [{ s: p.s, e: c.s }, { s: c.e, e: p.e }].filter(q => q.e > q.s));
+        }
+        bands.splice(bands.indexOf(d), 1, ...parts.map(p => ({ ...d, ...p })));
+      }
     }
     return bands.filter(b => b.e > win.start && b.s < win.end);
   },
@@ -489,9 +507,13 @@ export const batteryView = {
     const before = hist ? hist.filter(p => p.t < win.start).pop() : null;
     let points = before ? [{ t: win.start, v: before.v }, ...inWin] : inWin;
     // The live state closes the line at "now"; the recorder may lag behind.
+    // A window in the past ends with the state that held at its end: the
+    // recorder only lists changes, the last one inside the window holds on.
     if (win.offset === 0) {
       const live = parseFloat(stateVal(this._hass, site.battery_soc));
       if (!isNaN(live)) points.push({ t: win.now, v: live });
+    } else if (points.length && points[points.length - 1].t < histEnd) {
+      points.push({ t: histEnd, v: points[points.length - 1].v });
     }
     // The forecast continues from there; the slot that is running already is
     // covered by the live value.
@@ -977,7 +999,8 @@ export const batteryView = {
     let v = typeof rate?.value === "number" ? rate.value : parseFloat(stateVal(this._hass, sensor));
     const min  = attr(this._hass, limitId, "min") ?? 0;
     const max  = attr(this._hass, limitId, "max") ?? 1;
-    const step = attr(this._hass, limitId, "step") ?? 0.005;
+    // The step the slider walks, `slider_steps` included, so the start sits on it.
+    const step = this._sliderStepOverride(limitId) ?? attr(this._hass, limitId, "step") ?? 0.005;
     if (isNaN(v)) v = Math.max(min, 0);
     else {
       const n = v / step;
