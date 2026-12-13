@@ -2927,42 +2927,131 @@ def contracts(browser, port, t):
             and page.locator(in_card("select.vehicle-select")).count() == 1,
             "loadpoint with the plan block: one vehicle select, in the header", "")
     done(page)
-    # A vehicle picked in the header after a target was typed: the same render
-    # fills the plan block with the new vehicle's targets, and one preview goes
-    # out for them, not one render later.
+    # A vehicle picked in the card is a value HA has not reported yet: the
+    # vehicle's attributes, the plan sensors and evcc's preview still belong to
+    # the vehicle before. The plan block keeps what it shows, locked, and asks
+    # for no preview; HA's answer fills it once with the new vehicle's targets
+    # and one preview goes out for them. HA answers here only when the test
+    # says so (window.__answer), with the attributes ha-evcc sends along.
+    PICK_JS = """() => { const c = window.__card;
+      window.__hass.callService = (d, s, data) => { window.__hass.serviceCalls.push({ domain: d, service: s, data }); return Promise.resolve(); };
+      c._hass = { ...c._hass, callService: window.__hass.callService };
+      window.__answer = (vid, veh) => { const st = { ...window.__hass.states }, id = 'select.evcc_openwb_vehicle_name';
+        st[id] = { ...st[id], state: vid, attributes: { ...st[id].attributes, vehicle: veh } };
+        window.__hass.states = st; c.hass = { ...window.__hass, states: st }; c._lastRenderKey = null; c._render(); };
+      window.__pick = (sel, v) => { const r = c.shadowRoot, s = r.querySelector(sel);
+        s.value = v; s.dispatchEvent(new Event('change', { bubbles: true }));
+        const st = c._planState.openwb, q = x => r.querySelector(x);
+        return { vehicle: st.vehicle, dirty: st.dirty, soc: st.soc, time: st.time, kind: st.kind,
+                 shown: s.value, input: q('input.plan-soc-range')?.value ?? null,
+                 locked: ['input.plan-time-input', 'input.plan-soc-range', 'button.plan-soc-val', 'button.plan-btn.save',
+                          'select.plan-precondition-select', 'button.toggle[data-entity$="plan_strategy_continuous"]']
+                         .every(x => q(x)?.disabled === true),
+                 picker: q('select.plan-vehicle-select')?.disabled ?? null,
+                 loading: !!q('.plan-preview-loading') }; }; }"""
+    VEH_B = {"capacity": 50, "evccName": "db:38", "id": "b", "limitSoc": 70, "name": "Zoe", "originObject": {"capacity": 50, "limitSoc": 70}}
+    VEH_A = {"capacity": 69, "evccName": "db:18", "id": "ex30", "limitSoc": 90, "name": "EX30", "originObject": {"capacity": 69, "limitSoc": 90}}
+    plan_now = lambda page: page.evaluate("""(() => { const c = window.__card, r = c.shadowRoot, st = c._planState.openwb;
+        return { vehicle: st.vehicle, dirty: st.dirty, soc: st.soc, time: st.time, input: r.querySelector('input.plan-soc-range')?.value ?? null,
+                 label: r.querySelector('button.plan-soc-val')?.textContent.trim() ?? null,
+                 locked: !!r.querySelector('input.plan-time-input')?.disabled || !!r.querySelector('button.plan-btn.save')?.disabled,
+                 shown: (r.querySelector('select.vehicle-select') || r.querySelector('select.plan-vehicle-select'))?.value }; })()""")
     page = new_page(browser, 480, 1800)
     open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    page.evaluate(PICK_JS)
     previews = lambda: [c for c in page.evaluate("window.__hass.wsCalls") if c["type"] == "evcc_intg/plan_preview"]
     page.locator(in_card("button.plan-soc-val")).click()
     page.locator(in_card(".slider-edit-input")).fill("55"); page.locator(in_card("[data-edit-ok]")).click()
     page.wait_for_timeout(900)
     n0 = len(previews())
-    got = page.evaluate("""(() => { const c = window.__card, r = c.shadowRoot, s = r.querySelector('select.vehicle-select');
-        const before = { ...c._planState.openwb };
-        s.value = 'db:38'; s.dispatchEvent(new Event('change', { bubbles: true }));
-        const st = c._planState.openwb;
-        return { before: before.dirty, vehicle: st.vehicle, dirty: st.dirty, soc: st.soc, time: st.time,
-                 input: r.querySelector('input.plan-soc-range')?.value ?? null }; })()""")
-    t.check(got["before"] is True and got["vehicle"] == "db:38" and got["dirty"] is False and got["soc"] not in (None, 55)
-            and got["time"] and got["input"] == str(got["soc"]),
-            "a vehicle picked in the header: the same render shows the new vehicle's targets", json.dumps(got))
+    got = page.evaluate("window.__pick('select.vehicle-select', 'db:38')")
+    t.check(got["shown"] == "db:38" and got["vehicle"] == "db:18" and got["dirty"] is True and got["soc"] == 55 and got["input"] == "55"
+            and got["locked"] and got["loading"],
+            "a vehicle picked in the header, HA not answered yet: the block keeps its values, locked, the preview waits", json.dumps(got))
     page.wait_for_timeout(900)
+    t.check(len(previews()) == n0, "… and asks evcc for no preview meanwhile", json.dumps(previews()[n0:])[:300])
+    page.evaluate("([v, b]) => window.__answer(v, b)", ["db:38", VEH_B])
+    got = plan_now(page)
+    t.check(got["vehicle"] == "db:38" and got["dirty"] is False and got["soc"] == 70 and got["input"] == "70" and not got["locked"],
+            "HA reports the vehicle: the block fills with its targets (its limit 70 %) and is free again", json.dumps(got))
+    page.wait_for_timeout(900)
+    push_states(page); page.wait_for_timeout(700)
     new = previews()[n0:]
-    t.check(len(new) == 1 and str(new[0].get("value")) == str(got["soc"]),
-            "… and one preview goes out for them", json.dumps(new)[:300])
+    t.check(len(new) == 1 and str(new[0].get("value")) == "70" and plan_now(page)["soc"] == 70,
+            "… one preview goes out for them, no second fill after", json.dumps(new)[:300])
     # The same by keyboard on the slider, and back to a vehicle whose target
     # equals what the slider showed before the key: the slider follows the
     # target the card sets, it does not keep the value typed.
     page.locator(in_card("input.plan-soc-range")).focus(); page.keyboard.press("ArrowLeft"); page.wait_for_timeout(100)
     typed = page.evaluate("window.__card._planState.openwb.soc")
-    got2 = page.evaluate("""(() => { const c = window.__card, r = c.shadowRoot, s = r.querySelector('select.vehicle-select');
-        s.value = 'db:18'; s.dispatchEvent(new Event('change', { bubbles: true }));
-        return { soc: c._planState.openwb.soc, input: r.querySelector('input.plan-soc-range')?.value ?? null,
-                 label: r.querySelector('button.plan-soc-val')?.textContent.trim() ?? null }; })()""")
-    t.check(typed == got["soc"] - 5 and got2["soc"] == got["soc"] and got2["input"] == str(got2["soc"])
-            and got2["label"] == f"{got2['soc']} %",
+    page.evaluate("window.__pick('select.vehicle-select', 'db:18')")
+    page.evaluate("([v, b]) => window.__answer(v, b)", ["db:18", {**VEH_A, "limitSoc": 70}])
+    got2 = plan_now(page)
+    t.check(typed == 65 and got2["soc"] == 70 and got2["input"] == "70" and got2["label"] == "70 %",
             "a key on the plan slider, then another vehicle with the target shown before: the slider shows that target",
             json.dumps({"typed": typed, **got2}))
+    done(page)
+
+    # No answer from HA (the note expires) or a call that fails: the select is
+    # back on the vehicle before, the block free again with what it showed.
+    for case, js in (("no answer", "() => { window.__card._expectMs = 400; }"),
+                     ("a failed call", "() => { window.__card._hass.callService = () => Promise.reject(new Error('mock: refused')); }")):
+        page = new_page(browser, 480, 1800)
+        open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+        page.evaluate(PICK_JS); page.evaluate(js)
+        page.locator(in_card("button.plan-soc-val")).click()
+        page.locator(in_card(".slider-edit-input")).fill("55"); page.locator(in_card("[data-edit-ok]")).click()
+        page.wait_for_timeout(900)
+        n0 = len(previews())
+        page.evaluate("window.__pick('select.vehicle-select', 'db:38')")
+        page.wait_for_timeout(900)
+        got = plan_now(page)
+        t.check(got["shown"] == "db:18" and got["vehicle"] == "db:18" and got["soc"] == 55 and got["dirty"] is True and not got["locked"]
+                and len(previews()) == n0,
+                f"a pick with {case}: the select is back, the block free with the values typed", json.dumps(got))
+        done(page)
+
+    # The plan select of the plan mode renders the pick at once (it did not)
+    # and waits for HA the same way.
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"})
+    page.evaluate(PICK_JS)
+    got = page.evaluate("window.__pick('select.plan-vehicle-select', 'db:38')")
+    t.check(got["shown"] == "db:38" and got["vehicle"] == "db:18" and got["soc"] == 90 and got["locked"] and got["picker"] is False and got["loading"],
+            "plan mode: a vehicle picked in its select shows at once, the block locked until HA answers", json.dumps(got))
+    page.evaluate("([v, b]) => window.__answer(v, b)", ["db:38", VEH_B])
+    got = plan_now(page)
+    t.check(got["shown"] == "db:38" and got["vehicle"] == "db:38" and got["soc"] == 70 and not got["locked"],
+            "plan mode: HA's answer fills the block with the new vehicle's targets", json.dumps(got))
+    done(page)
+
+    # Next to it: a vehicle changed in evcc fills at once as before; a plan
+    # reset during a pick leaves a block with values; a block first rendered
+    # during a pick still fills from HA's answer; the same target and time of
+    # another vehicle is another preview.
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    page.evaluate(PICK_JS)
+    page.wait_for_timeout(900)
+    n0 = len(previews())
+    page.evaluate("([v, b]) => window.__answer(v, b)", ["db:38", {**VEH_B, "limitSoc": 90}])
+    got = plan_now(page)
+    t.check(got["vehicle"] == "db:38" and got["soc"] == 90 and not got["locked"],
+            "a vehicle changed in evcc: the same render fills the block", json.dumps(got))
+    page.wait_for_timeout(900)
+    new = previews()[n0:]
+    t.check(len(new) == 1 and str(new[0].get("value")) == "90",
+            "the same target and time for another vehicle: a preview of its own", json.dumps(new)[:300])
+    page.evaluate("window.__pick('select.vehicle-select', 'db:18')")
+    page.evaluate("""() => window.dispatchEvent(new CustomEvent('evcc-plan-reset', { detail: { lpName: 'openwb', energy: null, cleared: true } }))""")
+    got = plan_now(page)
+    t.check(got["soc"] is not None and got["time"] and got["input"] == str(got["soc"]) and got["locked"],
+            "a plan reset during a pick: the block keeps values, still locked", json.dumps(got))
+    page.evaluate("() => { const c = window.__card; delete c._planState.openwb; c._lastRenderKey = null; c._render(); }")
+    page.evaluate("([v, b]) => window.__answer(v, b)", ["db:18", {**VEH_A, "limitSoc": 60}])
+    got = plan_now(page)
+    t.check(got["vehicle"] == "db:18" and got["soc"] == 60 and not got["locked"],
+            "a block first rendered during a pick fills from HA's answer", json.dumps(got))
     done(page)
     page = new_page(browser, 480, 1800)
     open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"})

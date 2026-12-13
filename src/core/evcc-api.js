@@ -199,13 +199,16 @@ export const evccApi = {
     return "plan:" + JSON.stringify(this._planPreviewParams(opts)) + "|" + (opts.settings ?? "");
   },
 
-  // The plan settings of a loadpoint as HA reports them, for the preview key.
+  // The plan settings of a loadpoint as HA reports them, for the preview key,
+  // and the vehicle at it: evcc computes the preview for that vehicle, so the
+  // same target and time of another one is another preview.
   _planSettingsKey(lpName) {
     const ents = this._cachedEntities?.loadpoints?.[lpName]
       || discoverEntities(this._hass, this._getPrefix()).loadpoints[lpName] || {};
     const pre  = ents.plan_strategy_precondition ? stateVal(this._hass, ents.plan_strategy_precondition) : "";
     const cont = ents.plan_strategy_continuous   ? stateVal(this._hass, ents.plan_strategy_continuous)   : "";
-    return `${pre}|${cont}`;
+    const veh  = ents.vehicle_name               ? stateVal(this._hass, ents.vehicle_name)               : "";
+    return `${pre}|${cont}|${veh}`;
   },
 
   // opts: { loadpoint:int, kind:"soc"|"energy", value, timestamp }  →

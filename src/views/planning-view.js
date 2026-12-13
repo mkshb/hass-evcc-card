@@ -47,18 +47,23 @@ export const planningView = {
     if (!this._planState[lpName]) {
       this._planState[lpName] = { soc: null, energy: null, kind: null, time: null, vehicle: null, src: null, dirty: false };
     }
+    const planState = this._planState[lpName];
+    // A vehicle picked in the card (header or plan select) that HA has not
+    // reported yet: the select shows it, while the vehicle's attributes, the
+    // plan sensors of the loadpoint and evcc's preview still belong to the
+    // vehicle before. Up to HA's answer the block keeps what it shows, kind
+    // included, is locked and asks for no preview; then it takes the new
+    // vehicle in one step below. Without an answer (the note expires, the
+    // call fails) it is the block from before again.
+    const picking   = this._vehiclePicking(vehicleEntityId);
     // evcc plans a vehicle with a SoC and a capacity in percent, everything
     // else (guest vehicle, a vehicle without SoC) on the loadpoint in kWh.
-    const kind      = this._planKind(ents);
+    const kind      = picking && planState.kind ? planState.kind : this._planKind(ents);
     const maxEnergy = this._planMaxEnergy(ents);
-    const planState = this._planState[lpName];
-    // Another vehicle at the loadpoint (picked in the header, the plan select
-    // or in evcc): the inputs are filled anew below in this same render. A
-    // vehicle picked in the card is a written value HA has not reported yet,
-    // so up to then the attributes still are those of the vehicle before;
-    // the inputs follow once HA reports the new one (`src` below).
+    // Another vehicle at the loadpoint (as HA reports it): the inputs are
+    // filled anew below in this same render.
     const currentVehicleId = vehicleEntityId ? this._hass.states[vehicleEntityId]?.state : null;
-    if (allOptions.includes(currentVehicleId)) {
+    if (!picking && allOptions.includes(currentVehicleId)) {
       if (planState.vehicle && planState.vehicle !== currentVehicleId) {
         Object.assign(planState, { soc: null, time: null, dirty: false, badge: null, error: null });
       }
@@ -96,15 +101,21 @@ export const planningView = {
     // keeps after ha-evcc stopped creating it) counts as the last one known:
     // the inputs stay, the same value coming back fills nothing anew, and the
     // other values still do. A block that starts without one fills once it is there.
-    const srcParts = [planTime, planSoc, ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : "",
-      vehicleEntityId ? stateVal(this._hass, vehicleEntityId) : "", vehicleAttr?.limitSoc ?? "",
-      ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : ""];
-    const known = srcParts.map((v, i) => v === "unavailable" ? (planState.srcParts?.[i] ?? v) : v);
-    const src = known.join("|");
-    if (!planState.dirty && planState.src != null && planState.src !== src) {
-      planState.soc = null; planState.time = null; planState.energy = null;
+    // An open vehicle pick leaves `src` as it was: HA's answer is compared
+    // against what HA reported before the pick. A block rendered for the
+    // first time during a pick has nothing to compare against: it takes
+    // `src` at once, so that HA's answer fills it anew all the same.
+    if (!picking || planState.src == null) {
+      const srcParts = [planTime, planSoc, ents.plan_energy ? stateVal(this._hass, ents.plan_energy) : "",
+        vehicleEntityId ? stateVal(this._hass, vehicleEntityId) : "", vehicleAttr?.limitSoc ?? "",
+        ents.effective_limit_soc ? stateVal(this._hass, ents.effective_limit_soc) : ""];
+      const known = srcParts.map((v, i) => v === "unavailable" ? (planState.srcParts?.[i] ?? v) : v);
+      const src = known.join("|");
+      if (!planState.dirty && planState.src != null && planState.src !== src) {
+        planState.soc = null; planState.time = null; planState.energy = null;
+      }
+      Object.assign(planState, { src, srcParts: known });
     }
-    Object.assign(planState, { src, srcParts: known });
     if (kind === "energy" && planState.energy == null) {
       // The saved target from ha-evcc; while its sensor is off (ha-evcc creates
       // it disabled) the value this card sent last, rather than 10 kWh (#207).
@@ -151,8 +162,8 @@ export const planningView = {
     const defaultSoc     = this._planState[lpName].soc;
     const defaultDt      = this._planState[lpName].time;
     const timePast       = this._planTimePast(defaultDt);
-
-    const defaultVehicle = this._planState[lpName].vehicle;
+    // Locked while a vehicle pick is open, see `picking` above.
+    const lock           = picking ? " disabled" : "";
 
     const choices = vehicleSelect ? this._vehicleChoices(ents) : null;
     const vehicleSelectHtml = choices ? `
@@ -160,7 +171,7 @@ export const planningView = {
         <label>${this._t("vehicle")}</label>
         <select class="plan-vehicle-select" data-lp="${escAttr(lpName)}" data-entity="${vehicleEntityId ?? ""}">
           ${choices.options.map(o => `
-            <option value="${escAttr(o.id)}" ${o.id === defaultVehicle ? "selected" : ""}>${escHtml(o.name)}</option>
+            <option value="${escAttr(o.id)}" ${o.id === choices.current ? "selected" : ""}>${escHtml(o.name)}</option>
           `).join("")}
         </select>
       </div>` : "";
@@ -188,7 +199,7 @@ export const planningView = {
                 data-entity="${contEntityId}"
                 data-domain="switch"
                 data-on="${contOn}"
-                data-lp="${escAttr(lpName)}">
+                data-lp="${escAttr(lpName)}"${lock}>
           ${contOn ? this._t("toggleOn") : this._t("toggleOff")}
         </button>
       </div>` : "";
@@ -207,7 +218,7 @@ export const planningView = {
     const preHtml = (preState && preOptions.length) ? `
       <div class="plan-row">
         <label>${this._t("planStrategyPrecondition")}</label>
-        <select class="plan-precondition-select" data-entity="${preEntityId}" data-lp="${escAttr(lpName)}">
+        <select class="plan-precondition-select" data-entity="${preEntityId}" data-lp="${escAttr(lpName)}"${lock}>
           ${preOptions.map(opt => `
             <option value="${escAttr(opt)}" ${opt === preCurrent ? "selected" : ""}>${fmtPre(opt)}</option>
           `).join("")}
@@ -240,7 +251,7 @@ export const planningView = {
           <div class="plan-row">
             <label>${this._t("finishBy")}</label>
             <input type="datetime-local" class="plan-time-input"
-                   value="${defaultDt}" data-lp="${escAttr(lpName)}" />
+                   value="${defaultDt}" data-lp="${escAttr(lpName)}"${lock} />
           </div>
           <div class="plan-row">
             <label>${this._t(kind === "energy" ? "planTargetEnergy" : "targetSoc")}</label>
@@ -248,25 +259,25 @@ export const planningView = {
               ${kind === "energy" ? `
               <input type="range" class="plan-soc-range" data-kind="energy"
                      min="1" max="${maxEnergy}" step="1" value="${planState.energy}"
-                     data-lp="${escAttr(lpName)}" />
+                     data-lp="${escAttr(lpName)}"${lock} />
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
-                      title="${this._t("sliderEditHint")}">${planState.energy} kWh</button>` : `
+                      title="${this._t("sliderEditHint")}"${lock}>${planState.energy} kWh</button>` : `
               <input type="range" class="plan-soc-range" data-kind="soc"
                      min="5" max="100" step="5" value="${defaultSoc}"
-                     data-lp="${escAttr(lpName)}" />
+                     data-lp="${escAttr(lpName)}"${lock} />
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
-                      title="${this._t("sliderEditHint")}">${defaultSoc} %</button>`}
+                      title="${this._t("sliderEditHint")}"${lock}>${defaultSoc} %</button>`}
             </div>
           </div>
           ${contHtml}
           ${preHtml}
         </div>
         ${timePast ? `<div class="plan-past">${escHtml(this._t("planTimeInPast"))}</div>` : ""}
-        ${this._renderPlanPreview(lpName)}
+        ${this._renderPlanPreview(lpName, picking)}
         <div class="plan-actions">
-          <button class="plan-btn save" data-lp="${escAttr(lpName)}"${timePast ? " disabled" : ""}>${this._t("setPlan")}</button>
+          <button class="plan-btn save" data-lp="${escAttr(lpName)}"${timePast || picking ? " disabled" : ""}>${this._t("setPlan")}</button>
           ${this._planDeletable(ents, kind, planActive, planTime)
-            ? `<button class="plan-btn delete" data-lp="${escAttr(lpName)}">${this._t("deletePlan")}</button>`
+            ? `<button class="plan-btn delete" data-lp="${escAttr(lpName)}"${lock}>${this._t("deletePlan")}</button>`
             : ""}
         </div>
         ${planState.error ? `<div class="plan-error">${escHtml(planState.error)}</div>` : ""}
@@ -325,6 +336,24 @@ export const planningView = {
       : id === current && own && vehicle?.name && vehicle.name !== "null" ? vehicle.name
       : this._hass.localize(`component.evcc_intg.entity.select.vehiclename.state.${String(id).toLowerCase()}`) || id;
     return { entityId, current, options: ids.map(id => ({ id, name: name(id) })) };
+  },
+
+  // Whether a vehicle picked in the card waits for HA: the render shows the
+  // noted value (actions.js) in place of what HA reports. Good inside a render
+  // only, past a read of the select's state through the render's proxy: that
+  // read drops a note HA has answered or that expired (_expectedState), so a
+  // note still there is one HA has not answered yet.
+  _vehiclePicking(entityId) {
+    return !!entityId && this._hass.states[entityId] != null && !!this._expected[entityId];
+  },
+
+  // Drops a preview of the loadpoint still waiting for its debounce: picked
+  // after an input change, it would ask evcc for the inputs of the vehicle
+  // before while evcc already has the new one.
+  _cancelPlanPreview(lpName) {
+    if (!lpName) return;
+    clearTimeout(this._planPreviewDebounce[lpName]);
+    delete this._planPreviewDebounce[lpName];
   },
 
   // Whether there is a plan to delete. evcc's effective plan time names the
@@ -388,7 +417,9 @@ export const planningView = {
   },
 
   // Plan preview: shows charging slot chart + summary when SOC and time are set.
-  _renderPlanPreview(lpName) {
+  // `hold`: a vehicle pick is open, evcc would compute the preview for a
+  // vehicle the inputs do not belong to; the block waits and asks for nothing.
+  _renderPlanPreview(lpName, hold = false) {
     if (this._haEvccTooOld()) {
       return `<div class="plan-preview"><div class="plan-preview-info">${escHtml(this._t("planPreviewTooOld", { ver: HA_EVCC_MIN_VERSION }))}</div></div>`;
     }
@@ -402,6 +433,7 @@ export const planningView = {
     const d = new Date(state.time);
     if (isNaN(d.getTime())) return "";
     const ts = d.toISOString();
+    if (hold) return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div></div>`;
     // Cache-only read: serve the cached preview, prime one fetch if absent.
     // Never refetches on its own → an idle plan card makes zero backend calls.
     // While an input change waits for its debounced fetch (_requestPlanPreview),
@@ -833,16 +865,12 @@ export const planningView = {
 
     this._fresh("select.plan-vehicle-select").forEach(sel => {
       sel.addEventListener("change", () => {
-        const lpName = sel.dataset.lp;
-        const eid    = sel.dataset.entity;
-        const val    = sel.value;
-        if (this._planState[lpName]) {
-          Object.assign(this._planState[lpName], { vehicle: val, soc: null, time: null, dirty: false, badge: null, error: null });
-        }
-        if (eid && this._hass) {
-          this._setSelectOption(eid, val);
-        }
-        this._requestPlanPreview(lpName);
+        // Like the header select (loadpoint-view.js): evcc assigns the
+        // vehicle, the block takes it once HA reports it (`picking` in
+        // _renderPlanBlock).
+        this._cancelPlanPreview(sel.dataset.lp);
+        if (sel.dataset.entity && this._hass) this._setSelectOption(sel.dataset.entity, sel.value);
+        this._lastRenderKey = null; this._render();
       });
     });
 
@@ -949,6 +977,7 @@ export const planCss = `
       .plan-btn.save { background: var(--primary-color); color: #fff; border-color: var(--primary-color); }
       .plan-btn.save:hover { filter: brightness(1.1); }
       .plan-btn:disabled { opacity: .5; cursor: not-allowed; filter: none; }
+      .plan-inputs :disabled { opacity: .5; cursor: not-allowed; }
       .plan-btn.delete { color: #ef4444; border-color: #ef444466; }
       .plan-btn.delete:hover { background: #ef444422; }
       select.plan-vehicle-select,

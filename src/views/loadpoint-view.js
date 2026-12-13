@@ -777,12 +777,13 @@ export const loadpointView = {
   // _attachListeners() after every render.
   _attachLoadpointListeners() {
     // The vehicle select in the header: evcc assigns the vehicle, the plan
-    // block below follows it (_renderPlanBlock resets its inputs).
+    // block below waits for HA to report it and then fills anew, its preview
+    // included (`picking` in _renderPlanBlock).
     this._fresh("select.vehicle-select").forEach(sel => {
       sel.addEventListener("change", () => {
+        this._cancelPlanPreview(sel.dataset.lp);
         this._setSelectOption(sel.dataset.entity, sel.value);
         this._lastRenderKey = null; this._render();
-        if (this._planState[sel.dataset.lp]) this._requestPlanPreview(sel.dataset.lp);
       });
     });
     this._fresh("[data-lp-current-toggle]").forEach(btn => {
