@@ -397,14 +397,14 @@ Charging statistics, powered directly by evcc's **charging-session history**, an
 - The charging data comes from a single request that is cached for 5 minutes on the card and additionally cached inside the integration, so switching periods, metrics and groupings is instant and puts practically no load on evcc.
 - A compact summary of the charging statistics also appears as a footer row at the bottom of `site` and `grid` cards. The period shown there is controlled via `stats_period` (default: `total`); set `stats_period` to `none` to hide the footer entirely.
 
-**Charging and heating:** evcc creates a session for a heating loadpoint (a heat pump with SG Ready, a heating rod) only when it boosts it itself, the energy of its normal operation is only in evcc's energy history. With an ha-evcc that offers the WebSocket command `evcc_intg/energy_history` and evcc 0.311 or newer, a switch **Charging | Heating** appears next to the period:
+**Charging and heating:** evcc creates a session for a heating loadpoint (a heat pump with SG Ready, a heating rod) only when it boosts it itself, the energy of its normal operation is only in evcc's energy history. With ha-evcc 2026.12.4 or newer (WebSocket command `evcc_intg/energy_history`) and evcc 0.311 or newer, a switch **Charging | Heating** appears next to the period:
 
 - **Charging** shows the statistics above, without the heating loadpoints
 - **Heating** shows the energy of the heating loadpoints from evcc's energy history: the total of the period, bars per day, month or year (stacked by device with more than one) and the energy by device. The energy history has no solar share, cost or CO₂ per loadpoint, so the heating view shows energy only
 - Without heating loadpoints there is no switch; with heating loadpoints only, the card shows the heating view directly
 - The heating view asks for the months since the start of the history and, in the month scope, for the days of that month. The card keeps each answer for 5 minutes, the integration until evcc has written its next 15 minute slot
 
-With an older ha-evcc, heating loadpoints are included in the charging statistics like any other loadpoint, as before. To leave a loadpoint out of the statistics altogether, list it in `stats_exclude_loadpoints`.
+With an ha-evcc before 2026.12.4, heating loadpoints are included in the charging statistics like any other loadpoint, as before. To leave a loadpoint out of the statistics altogether, list it in `stats_exclude_loadpoints`.
 
 > **Saved** is what the charged energy would have cost at the grid price evcc compares against (`referencePricePerKWh` of each session), minus what it actually cost. Sessions without that price are left out of it.
 
