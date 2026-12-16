@@ -223,7 +223,7 @@ Adding an evcc entity to a dashboard offers the card straight away: the picker s
 | `hide_disabled_hint` | `boolean` | `false` | `true` hides the warning triangle that the `loadpoint`, `compact`, `plan`, `battery`, `optimizer` and `vehicle` modes show administrators while an entity they need is disabled in Home Assistant. See [Disabled entities](#disabled-entities) |
 | `slider_steps` | `map` | *(entity)* | Override the step of a number slider per setting (visual editor: **Advanced**), e.g. `{ smart_cost_limit: 0.01, limit_soc: 5 }`. Keys are ha-evcc feature names and are matched exactly. Also sets the increment of the − / + buttons in the direct-input panel. Number entities only. See [Slider settings](#slider-settings) |
 | `stats_period` | `string` | *(see note)* | Statistics period: `month`, `year`, `total`, `none`. Unconfigured, the `stats` mode opens on the most recent month and the footer under `site`/`grid`/`flow` summarises everything; `none` hides that footer. The older values `30d`, `365d` and `thisYear` are still accepted and show the month (`30d`) or the year (`365d`, `thisYear`) |
-| `stats_exclude_loadpoints` | `list` | | Charge points the session statistics leave out, in the `stats` mode and in the summary row under `site`/`grid`/`flow`, for example a heat pump: `[wp]`. Takes the charge point names the card uses elsewhere, or their evcc titles |
+| `stats_exclude_loadpoints` | `list` | | Charge points the statistics leave out, in the `stats` mode (charging and heating) and in the summary row under `site`/`grid`/`flow`: `[wp]`. Takes the charge point names the card uses elsewhere, or their evcc titles |
 | `prefix` | `string` | *(auto)* | Entity prefix, auto-detected from ha-evcc. With more than one ha-evcc entry the visual editor offers the instance to use; the first entry is the default and needs no `prefix` |
 
 > **Invalid values are rejected.** `mode`, `size`, `disabled_loadpoints` and `stats_period` only accept the values listed above, and `prefix`, `language`, `loadpoint` and `loadpoints` have to be non-empty; `loadpoint` and `loadpoints` cannot be combined, and a `loadpoint`, `compact`, `plan` or `repeatplan` card takes one charge point or vehicle. A dashboard carrying something else shows the Home Assistant error card naming the option, instead of quietly falling back to another view.
@@ -380,7 +380,7 @@ Compact site energy overview with a focus on the current grid status:
 
 ### `stats`
 
-Charging statistics, powered directly by evcc's **charging-session history**. No helper sensors and no HA Recorder setup are required: the card reads the full session list once via the integration's WebSocket data API and computes everything in the browser.
+Charging statistics, powered directly by evcc's **charging-session history**, and heating statistics from evcc's **energy history**. No helper sensors and no HA Recorder setup are required: the card reads the data via the integration's WebSocket data API and computes everything in the browser.
 
 - **Period:** **Month**, **Year** or **Total**, with one stepper in the header to pick the month or year
 - **Overview:** charged energy, cost and the amount **saved** against the grid price evcc compares with, plus a bar splitting the energy into **solar** and **grid**
@@ -394,10 +394,17 @@ Charging statistics, powered directly by evcc's **charging-session history**. No
 | **Year** | One bar per month of the selected year |
 | **Total** | One bar per year (falls back to monthly when only one year of data exists) |
 
-- The data comes from a single request that is cached for 5 minutes on the card and additionally cached inside the integration, so switching periods, metrics and groupings is instant and puts practically no load on evcc.
-- A compact summary also appears as a footer row at the bottom of `site` and `grid` cards. The period shown there is controlled via `stats_period` (default: `total`); set `stats_period` to `none` to hide the footer entirely.
+- The charging data comes from a single request that is cached for 5 minutes on the card and additionally cached inside the integration, so switching periods, metrics and groupings is instant and puts practically no load on evcc.
+- A compact summary of the charging statistics also appears as a footer row at the bottom of `site` and `grid` cards. The period shown there is controlled via `stats_period` (default: `total`); set `stats_period` to `none` to hide the footer entirely.
 
-> **Heating loadpoints** (heat pumps) are included like any other loadpoint and show up in the breakdown by vehicle or charge point. To leave one out, list it in `stats_exclude_loadpoints`.
+**Charging and heating:** evcc creates a session for a heating loadpoint (a heat pump with SG Ready, a heating rod) only when it boosts it itself, the energy of its normal operation is only in evcc's energy history. With ha-evcc 2026.12.4 or newer (WebSocket command `evcc_intg/energy_history`) and evcc 0.311 or newer, a switch **Charging | Heating** appears next to the period:
+
+- **Charging** shows the statistics above, without the heating loadpoints
+- **Heating** shows the energy of the heating loadpoints from evcc's energy history: the total of the period, bars per day, month or year (stacked by device with more than one) and the energy by device. The energy history has no solar share, cost or CO₂ per loadpoint, so the heating view shows energy only
+- Without heating loadpoints there is no switch; with heating loadpoints only, the card shows the heating view directly
+- The heating view asks for the months since the start of the history and, in the month scope, for the days of that month. The card keeps each answer for 5 minutes, the integration until evcc has written its next 15 minute slot
+
+With an ha-evcc before 2026.12.4, heating loadpoints are included in the charging statistics like any other loadpoint, as before. To leave a loadpoint out of the statistics altogether, list it in `stats_exclude_loadpoints`.
 
 > **Saved** is what the charged energy would have cost at the grid price evcc compares against (`referencePricePerKWh` of each session), minus what it actually cost. Sessions without that price are left out of it.
 

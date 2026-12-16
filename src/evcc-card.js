@@ -81,6 +81,7 @@ export class EvccCard extends HTMLElement {
     this._capsLoading = null;   // in-flight promise guard
     this._lpIndexMap  = {};     // loadpoint slug -> evcc API index (from capabilities)
     this._lpTitleMap  = {};     // loadpoint slug -> evcc title (from capabilities)
+    this._lpHeatingMap = {};    // loadpoint slug -> heating device (from capabilities)
     this._wsCache     = {};     // cacheKey -> { ts, data }
     this._wsInflight  = {};     // cacheKey -> Promise (de-dup concurrent fetches)
 
@@ -257,6 +258,7 @@ export class EvccCard extends HTMLElement {
     if (this._capsRetryTimer) { clearTimeout(this._capsRetryTimer); this._capsRetryTimer = null; }
     this._lpIndexMap  = {};
     this._lpTitleMap  = {};
+    this._lpHeatingMap = {};
     this._wsCache     = {};
     this._wsInflight  = {};
     this._loadCapabilities();

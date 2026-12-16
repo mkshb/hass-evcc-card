@@ -50,6 +50,51 @@
 //   capsLate: n             the first n evcc_intg/capabilities answers lack the loadpoint list
 //   capsVersion: "2026.6.3"  the version evcc_intg/capabilities reports; 2026.6.3
 //            also leaves out the loadpoint list, as that release did
+//   energyHistory: true  ha-evcc offers evcc_intg/energy_history (#224): evcc's energy
+//            history of the loadpoints, generated per day from 2025-07-01 until now
+//            (openWB, the heat pump WP with more energy in winter, and a pv meter the
+//            group filter has to drop). "two": a second heating loadpoint "Heizstab"
+//            in the loadpoint list and the history. "fail": every request fails.
+//            The request is checked as ha-evcc's schema does it.
+// evcc's energy history as ha-evcc's energy_history passes it on. Checks the
+// request like ha-evcc's schema (RFC3339 with a zone, aggregate day/month,
+// no unknown keys) and answers per local day or month, from 2025-07-01 until
+// the day of the clock. The heat pump draws more in winter, openWB a weekly
+// pattern; the pv series is there for the group filter to drop.
+const EH_KEYS = new Set(["type", "entry_id", "from", "to", "aggregate", "grouped", "group", "name", "title"]);
+function energyHistoryAnswer(msg, two) {
+  const zoned = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(v);
+  const bad = Object.keys(msg).find(k => !EH_KEYS.has(k));
+  if (bad || !zoned(msg.from) || !zoned(msg.to) || !["15m", "hour", "day", "month"].includes(msg.aggregate)) {
+    return Promise.reject(Object.assign(new Error(`mock: energy_history schema: ${JSON.stringify(msg)}`), { code: "invalid_format" }));
+  }
+  const pad = n => String(n).padStart(2, "0");
+  const stamp = d => {
+    const off = -d.getTimezoneOffset();
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T00:00:00${off >= 0 ? "+" : "-"}${pad(Math.floor(Math.abs(off) / 60))}:${pad(Math.abs(off) % 60)}`;
+  };
+  const meters = [
+    { group: "loadpoint", title: "openWB", kwh: (d, i) => [12, 0, 8, 0, 15, 22, 0][i % 7] },
+    { group: "loadpoint", title: "WP", isTemp: true, kwh: (d) => Math.round((14 + 11 * Math.cos(2 * Math.PI * (d.getMonth() * 30.4 + d.getDate() - 15) / 365)) * 10) / 10 },
+    ...(two ? [{ group: "loadpoint", title: "Heizstab", kwh: (d, i) => i % 2 ? 0 : 2.5 }] : []),
+    { group: "pv", title: "Dach", kwh: () => 30 },
+  ].filter(m => !msg.group || m.group === msg.group);
+  const from = new Date(msg.from).getTime(), to = new Date(msg.to).getTime();
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const series = meters.map(m => {
+    const slots = new Map();
+    for (let d = new Date(2025, 6, 1), i = 0; d <= today; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1), i++) {
+      if (d.getTime() < from || d.getTime() >= to) continue;
+      const start = msg.aggregate === "month" ? new Date(d.getFullYear(), d.getMonth(), 1) : d;
+      const key = stamp(start);
+      slots.set(key, Math.round(((slots.get(key) ?? 0) + m.kwh(d, i)) * 1000) / 1000);
+    }
+    const data = [...slots].map(([start, energy]) => ({ start, end: start, energy, returnEnergy: 0 }));
+    return { title: m.title, group: m.group, ...(m.isTemp ? { isTemp: true } : {}), data };
+  }).filter(s => s.data.length);
+  return Promise.resolve({ series, currency: "€" });
+}
+
 // A battery SoC by time of day: charges from 9 to 14 h, discharges overnight.
 function mockSoc(t) {
   const h = new Date(t).getHours() + new Date(t).getMinutes() / 60;
@@ -57,7 +102,7 @@ function mockSoc(t) {
   return Math.max(5, Math.min(100, Math.round(v)));
 }
 
-export async function createMockHass({ batteryExt = false, optimizer = false, language = "de", ws = true, set = {}, attrs = {}, disable = [], rename = null, tariff = "price", second = null, wsName = null, admin = true, drop = [], vehicleDevice = true, optimize = false, capsVersion = null, capsLate = 0, dynamic = false, automatic = null, move = {} } = {}) {
+export async function createMockHass({ batteryExt = false, optimizer = false, language = "de", ws = true, set = {}, attrs = {}, disable = [], rename = null, tariff = "price", second = null, wsName = null, admin = true, drop = [], vehicleDevice = true, optimize = false, capsVersion = null, capsLate = 0, dynamic = false, automatic = null, move = {}, energyHistory = false } = {}) {
   const base = new URL("./fixtures/", import.meta.url);
   const json = (p) => fetch(new URL(p, base)).then(r => r.ok ? r.json() : Promise.reject(new Error(`fixture ${p}: ${r.status}`)));
 
@@ -178,6 +223,8 @@ export async function createMockHass({ batteryExt = false, optimizer = false, la
   const optVariants = typeof optimizer === "string" ? optimizer.split(",") : [];
   const fx = ws ? {
     capabilities: await json("ws/capabilities.json").then(c => optimizer ? { ...c, commands: [...c.commands, "optimizer"] } : c)
+      .then(c => !energyHistory ? c : { ...c, commands: [...c.commands, "energy_history"],
+        loadpoints: energyHistory === "two" ? [...c.loadpoints, { index: 3, id: "heizstab", name: "Heizstab", heating: true, disabled: false }] : c.loadpoints })
       // An older ha-evcc by its version; 2026.6.3 also lacks the loadpoint list.
       .then(c => { if (!capsVersion) return c; const o = { ...c, version: capsVersion }; if (capsVersion === "2026.6.3") delete o.loadpoints; return o; }),
     sessions:     await json("ws/sessions.json"),
@@ -297,6 +344,11 @@ export async function createMockHass({ batteryExt = false, optimizer = false, la
           if (msg.year != null)  list = list.filter(s => new Date(s.created).getFullYear() === msg.year);
           if (msg.month != null) list = list.filter(s => new Date(s.created).getMonth() + 1 === msg.month);
           return Promise.resolve({ sessions: list });
+        }
+        case "evcc_intg/energy_history": {
+          if (!fx || !energyHistory) return Promise.reject(new Error("mock: no energy history"));
+          if (energyHistory === "fail") return Promise.reject(new Error("mock: energy history failed"));
+          return energyHistoryAnswer(msg, energyHistory === "two");
         }
         case "evcc_intg/plan_preview": {
           if (!fx) return Promise.reject(new Error("mock: no plan preview"));

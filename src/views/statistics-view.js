@@ -4,6 +4,9 @@ import { normalizeStatsPeriod, HA_EVCC_MIN_VERSION } from "../core/constants.js"
 import { escHtml } from "../utils/html.js";
 
 // Statistics from evcc_intg/sessions (EVCC-style header, stacked chart), the stats mode and the footer under site/grid/flow. Methods are mixed into EvccCard.prototype.
+
+// The bars of the heating devices, one color each, in the order ha-evcc lists them.
+const HEAT_COLORS = ["var(--primary-color)", "var(--warning-color, #ff9800)", "var(--info-color, #039be5)", "var(--error-color, #db4437)"];
 export const statisticsView = {
   // ---- Sessions-based statistics (ha-evcc evcc_intg/sessions) -------------
   // The raw session list lets the card compute every period + KPI itself, so
@@ -47,10 +50,11 @@ export const statisticsView = {
 
   // Active scope for the stats block, from the scope tab + stepper selection
   // (lazily defaulting to the most recent month/year present in the data).
-  _statsScopeObj(sessions) {
+  // `range` is the { min, max } of the data on screen, sessions or heating.
+  _statsScopeObj(range) {
     const tab = this._statsScope ?? "month";
     if (tab === "total") return { kind: "total" };
-    const ref = this._sessionRange(sessions).max ?? new Date();
+    const ref = range?.max ?? new Date();
     if (this._statsYearSel  == null) this._statsYearSel  = ref.getFullYear();
     if (this._statsMonthSel == null) this._statsMonthSel = ref.getMonth();   // 0-based month index
     if (tab === "year") return { kind: "year", year: this._statsYearSel };
@@ -111,8 +115,14 @@ export const statisticsView = {
     return { unit: "kWh", axis: "kWh", fmt: v => v >= 100 ? String(Math.round(v)) : v.toFixed(1) };
   },
 
-  // X-axis skeleton for the scope: bucket key per date + ordered bucket descriptors.
-  _scopeAxis(scope, sessions) {
+  // The years with sessions, oldest first: the bars of the total scope.
+  _sessionYears(sessions) {
+    return [...new Set(sessions.map(s => { const d = this._sessionDate(s); return d ? d.getFullYear() : null; }).filter(v => v != null))].sort((a, b) => a - b);
+  },
+
+  // X-axis skeleton for the scope: bucket key per date + ordered bucket
+  // descriptors. `years` are the years with data, oldest first, for the total.
+  _scopeAxis(scope, years) {
     const lang = this._statsLang(), now = new Date();
     if (scope.kind === "month") {
       const days = new Date(scope.year, scope.month + 1, 0).getDate();
@@ -139,8 +149,7 @@ export const statisticsView = {
       return { keyOf: d => d.getFullYear() === scope.year ? d.getMonth() : null, buckets };
     }
     // total: yearly; if ≤1 year of data, fall back to that year's months
-    const years = [...new Set(sessions.map(s => { const d = this._sessionDate(s); return d ? d.getFullYear() : null; }).filter(v => v != null))].sort((a, b) => a - b);
-    if (years.length <= 1) return this._scopeAxis({ kind: "year", year: years.length ? years[0] : now.getFullYear() }, sessions);
+    if (years.length <= 1) return this._scopeAxis({ kind: "year", year: years.length ? years[0] : now.getFullYear() }, years);
     const buckets = years.map(y => ({ key: y, tick: true, labelStr: String(y), labelFull: String(y), isCurrent: y === now.getFullYear() }));
     return { keyOf: d => d.getFullYear(), buckets };
   },
@@ -149,7 +158,7 @@ export const statisticsView = {
   // cost and CO₂ are one total each (the solar part carries next to none).
   // Each bucket gets seg{seriesKey: value} and total.
   _sessionBuckets(sessions, scope, metric) {
-    const axis = this._scopeAxis(scope, sessions);
+    const axis = this._scopeAxis(scope, this._sessionYears(sessions));
     const pos = {};
     axis.buckets.forEach((b, i) => { pos[b.key] = i; b.solar = 0; b.total = 0; });
     for (const s of sessions) {
@@ -220,11 +229,11 @@ export const statisticsView = {
     };
   },
 
-  // The session names of the loadpoints the config leaves out of the
-  // statistics (stats_exclude_loadpoints, a heat pump for instance): each
-  // configured loadpoint by its evcc title, as the sessions name it, and by
-  // what was configured, both compared without case. Null for none.
-  _statsExcluded() {
+  // The names of the loadpoints the config leaves out of the statistics
+  // (stats_exclude_loadpoints): each configured loadpoint by its evcc title,
+  // as the sessions name it, and by what was configured, both compared
+  // without case. Null for none.
+  _statsExcludedConfig() {
     const list = this._config?.stats_exclude_loadpoints;
     if (!Array.isArray(list) || !list.length) return null;
     const lps = this._cachedEntities?.loadpoints ?? {};
@@ -232,8 +241,24 @@ export const statisticsView = {
     for (const lp of list) {
       names.add(String(lp).toLowerCase());
       if (lps[lp]) names.add(String(this._loadpointTitle(lp, lps[lp])).toLowerCase());
+      if (this._lpTitleMap?.[lp]) names.add(String(this._lpTitleMap[lp]).toLowerCase());
     }
     return names;
+  },
+
+  // Whether the config leaves the loadpoint (slug) out of the statistics.
+  _statsExcludesLp(id, ex = this._statsExcludedConfig()) {
+    if (!ex) return false;
+    return ex.has(String(id).toLowerCase()) || ex.has(String(this._lpTitleMap?.[id] ?? "").toLowerCase());
+  },
+
+  // The session names the charging statistics leave out: the configured
+  // loadpoints and, while the heating view counts them, the heating ones.
+  // Null for none.
+  _statsExcluded() {
+    const names = new Set(this._statsExcludedConfig() ?? []);
+    if (this._statsHeatingOn()) for (const t of this._statsHeatingTitles()) names.add(t.toLowerCase());
+    return names.size ? names : null;
   },
 
   _statsExcludedKey() { return [...(this._statsExcluded() ?? [])].sort().join("|"); },
@@ -287,12 +312,12 @@ export const statisticsView = {
 
   // One stepper for the selected period: "September 2026" in the month
   // scope, "2026" in the year scope, none for the total. It runs from the
-  // first session to the later of the last session and today.
-  _renderStatsStepper(sessions, scope) {
+  // first data (`range.min`) to the later of the last data and today.
+  _renderStatsStepper(range, scope) {
     if (scope.kind === "total") return "";
     const lang = this._statsLang();
     const now = new Date();
-    const { min, max } = this._sessionRange(sessions);
+    const { min, max } = range;
     const hi = max && max > now ? max : now;
     const lo = min ?? hi;
     const idx = (y, m) => y * 12 + m;
@@ -317,11 +342,12 @@ export const statisticsView = {
   // Bar chart of the sessions in the axis style of the battery chart: energy
   // stacked into solar and grid, cost and CO₂ as one bar. Stashes the data on
   // the instance so the tooltip handler can look a bar up by index.
-  _renderSessionChart(buckets, metric, currency) {
-    const series = metric === "energy"
+  // `ownSeries` replaces the series of the metric (the heating devices).
+  _renderSessionChart(buckets, metric, currency, ownSeries = null) {
+    const series = ownSeries ?? (metric === "energy"
       ? [{ key: "solar", label: this._t("statsGroupSolar"), color: "var(--evcc-green)" },
          { key: "grid",  label: this._t("grid"),            color: "var(--primary-color)" }]
-      : [{ key: "total", label: this._t(metric === "cost" ? "statsMetricCost" : "statsMetricCo2"), color: "var(--primary-color)" }];
+      : [{ key: "total", label: this._t(metric === "cost" ? "statsMetricCost" : "statsMetricCo2"), color: "var(--primary-color)" }]);
     this._statsChartData = { buckets, series, metric, currency };
     const mf = this._metricFmt(metric, currency);
     const W = 400, H = 120, ML = 26, MR = 4, MT = 12, MB = 18, CW = W - ML - MR, CH = H - MT - MB;
@@ -401,7 +427,8 @@ export const statisticsView = {
   },
 
   _renderStatsBlockSessions(sessions) {
-    const scope = this._statsScopeObj(sessions);
+    const range = this._sessionRange(sessions);
+    const scope = this._statsScopeObj(range);
     const cur   = this._statsCurrency();
     const k     = this._sessionStats(sessions, scope);
     const money = v => `${v.toFixed(2)} ${escHtml(cur)}`.trim();
@@ -410,9 +437,9 @@ export const statisticsView = {
     const head = `
       <div class="lp-header">
         <span class="lp-name">${escHtml(this._config.title || this._t("statistics"))}</span>
-        ${this._renderStatsStepper(sessions, scope)}
+        ${this._renderStatsStepper(range, scope)}
       </div>
-      ${this._renderStatsScopeTabs()}`;
+      ${this._renderStatsTabsRow()}`;
 
     // Total, cost and what the solar energy and cheap hours saved; below it
     // the split into solar and grid.
@@ -478,6 +505,209 @@ export const statisticsView = {
     return `<div class="stats">${head}${hero}${chart}${this._renderStatsBreakdown(sessions, scope, k, cur)}${footer}</div>`;
   },
 
+  // ---- Heating statistics (ha-evcc evcc_intg/energy_history) --------------
+  // evcc creates a session for a heating device (an SG Ready heat pump, say)
+  // only when it boosts it itself, the energy of its normal operation is only
+  // in evcc's energy history (#224). The heating loadpoints therefore get a
+  // view of their own, read from that history, and leave the charging view
+  // (sessions) while it is there.
+
+  // The evcc titles of the heating loadpoints the heating view shows: those
+  // ha-evcc's loadpoint list marks as heating, but none the config leaves out.
+  _statsHeatingTitles() {
+    const ex = this._statsExcludedConfig();
+    const out = [];
+    for (const [id, heating] of Object.entries(this._lpHeatingMap ?? {})) {
+      const title = this._lpTitleMap?.[id];
+      if (heating && title && !this._statsExcludesLp(id, ex)) out.push(title);
+    }
+    return out;
+  },
+
+  // The heating view exists with an ha-evcc that serves the energy history
+  // and at least one heating loadpoint to show.
+  _statsHeatingOn() {
+    return this._hasCmd("energy_history") && this._statsHeatingTitles().length > 0;
+  },
+
+  // Whether a loadpoint is left for the charging view. Without ha-evcc's
+  // loadpoint list the card cannot tell, and keeps the charging view.
+  _statsChargingOn() {
+    const ids = Object.keys(this._lpHeatingMap ?? {});
+    if (!ids.length) return true;
+    const ex = this._statsExcludedConfig();
+    return ids.some(id => !this._lpHeatingMap[id] && !this._statsExcludesLp(id, ex));
+  },
+
+  // The view on screen: charging or heating. Only one of them where only one
+  // has loadpoints, else the one the switch picked, charging at first.
+  _statsKindCur() {
+    if (!this._statsHeatingOn()) return "charging";
+    if (!this._statsChargingOn()) return "heating";
+    return this._statsKind === "heating" ? "heating" : "charging";
+  },
+
+  // The switch between charging and heating, where both exist.
+  _renderStatsKindTabs() {
+    if (!this._statsHeatingOn() || !this._statsChargingOn()) return "";
+    const cur = this._statsKindCur();
+    const btns = [{ key: "charging", tKey: "statsKindCharging" }, { key: "heating", tKey: "statsKindHeating" }]
+      .map(d => `<button class="stats-period-tab${d.key === cur ? " active" : ""}" data-stats-kind="${d.key}">${this._t(d.tKey)}</button>`).join("");
+    return `<div class="stats-scope stats-kind">${btns}</div>`;
+  },
+
+  // The scope tabs, with the charging/heating switch next to them where it exists.
+  _renderStatsTabsRow() {
+    const kind = this._renderStatsKindTabs();
+    return kind ? `<div class="stats-tabs-row">${this._renderStatsScopeTabs()}${kind}</div>` : this._renderStatsScopeTabs();
+  },
+
+  // RFC3339 of midnight UTC on the calendar day y-m-d (month 0-based, days
+  // past the end of a month roll over as in Date).
+  _statsIsoDay(y, m, d) {
+    return new Date(Date.UTC(y, m, d)).toISOString().slice(0, 19) + "Z";
+  },
+
+  // The energy history the heating view reads: every month since evcc keeps
+  // one (year and total scope, stepper range) or the days of one month. evcc
+  // sums per day of its own time zone; a day of margin on each side keeps
+  // every day of the month whole whatever the time zone of the browser, the
+  // days outside the month are dropped when the series are read.
+  _statsHeatHistory(scope) {
+    return this._wsEnergyHistory(...this._statsHeatArgs(scope));
+  },
+
+  // from, to and aggregate of that request; the debug view reads the months by them.
+  _statsHeatArgs(scope) {
+    if (scope?.kind === "month") return [this._statsIsoDay(scope.year, scope.month, 0), this._statsIsoDay(scope.year, scope.month + 1, 2), "day"];
+    return ["2000-01-01T00:00:00Z", this._statsIsoDay(new Date().getFullYear() + 1, 0, 2), "month"];
+  },
+
+  // The heating devices of an energy history answer, in the order of
+  // _statsHeatingTitles: each with its slots as the calendar date evcc gives
+  // them (read from the timestamp, not converted into the time zone of the
+  // browser) and their energy in kWh. An evcc before 0.311 ignores the group
+  // filter, so the group is checked here as well. Null while there is no answer.
+  _heatSeries(res) {
+    const list = res?.data?.series;
+    if (!Array.isArray(list)) return null;
+    const titles = this._statsHeatingTitles();
+    const key = titles.join("\u001f");
+    this._heatSeriesMemo ??= new WeakMap();
+    const memo = this._heatSeriesMemo.get(list);
+    if (memo && memo.key === key) return memo.out;
+    const out = titles.map(title => {
+      const s = list.find(x => x && x.group === "loadpoint" && x.title === title);
+      const slots = [];
+      for (const d of (Array.isArray(s?.data) ? s.data : [])) {
+        const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(d?.start ?? ""));
+        const kwh = Number(d?.energy);
+        if (m && isFinite(kwh)) slots.push({ y: +m[1], m: +m[2] - 1, d: +m[3], kwh });
+      }
+      return { title, slots };
+    });
+    this._heatSeriesMemo.set(list, { key, out });
+    return out;
+  },
+
+  // First and last month with heating energy, the bounds of the stepper.
+  _heatRange(series) {
+    let min = null, max = null;
+    for (const s of series ?? []) for (const x of s.slots) {
+      if (!(x.kwh > 0)) continue;
+      const d = new Date(x.y, x.m, x.d);
+      if (!min || d < min) min = d;
+      if (!max || d > max) max = d;
+    }
+    return { min, max };
+  },
+
+  _renderStatsBlockHeating() {
+    const months = this._heatSeries(this._statsHeatHistory(null));
+    const range  = this._heatRange(months);
+    const scope  = this._statsScopeObj(range);
+    const res    = scope.kind === "month" ? this._statsHeatHistory(scope) : this._statsHeatHistory(null);
+    const series = this._heatSeries(res);
+    const kwh    = v => v >= 100 ? String(Math.round(v)) : v.toFixed(1);
+
+    const head = `
+      <div class="lp-header">
+        <span class="lp-name">${escHtml(this._config.title || this._t("statistics"))}</span>
+        ${this._renderStatsStepper(range, scope)}
+      </div>
+      ${this._renderStatsTabsRow()}`;
+    if (!series) {
+      const note = res?.error
+        ? `<div class="stats-note">${escHtml(this._t("statsUnavailable"))}</div>`
+        : `<div class="stats-chart-loading">…</div>`;
+      return `<div class="stats">${head}${note}</div>`;
+    }
+
+    // The bars per day, month or year, stacked by device; the total per device.
+    const years = [...new Set((months ?? []).flatMap(s => s.slots.filter(x => x.kwh > 0).map(x => x.y)))].sort((a, b) => a - b);
+    const axis  = this._scopeAxis(scope, years);
+    const pos   = {};
+    axis.buckets.forEach((b, i) => { pos[b.key] = i; b.seg = {}; b.total = 0; });
+    const own   = series.map((s, i) => ({ key: `h${i}`, label: s.title, color: HEAT_COLORS[i % HEAT_COLORS.length], kwh: 0 }));
+    series.forEach((s, i) => {
+      for (const x of s.slots) {
+        const date = new Date(x.y, x.m, x.d);
+        if (!this._sessionInScope(date, scope)) continue;
+        own[i].kwh += x.kwh;
+        const bk = axis.keyOf(date);
+        if (bk == null || !(bk in pos)) continue;
+        const b = axis.buckets[pos[bk]];
+        b.seg[own[i].key] = (b.seg[own[i].key] || 0) + x.kwh;
+        b.total += x.kwh;
+      }
+    });
+    const total = own.reduce((a, s) => a + s.kwh, 0);
+
+    const hero = `
+      <div class="stats-overview">
+        <div class="stats-hero">
+          <div class="stats-hero-main">
+            <span class="stats-lbl">${this._t("statsTotalHeated")}</span>
+            <span class="stats-hero-val">${kwh(total)}<small>kWh</small></span>
+          </div>
+        </div>
+      </div>`;
+    if (!(total > 0)) {
+      return `<div class="stats">${head}${hero}<div class="stats-chart-loading">${this._t("statsNoHeating")}</div></div>`;
+    }
+
+    const chart = `
+      <div class="stats-section">
+        <div class="stats-section-head">
+          <span class="stats-section-title">${this._t("statsHistory")}</span>
+        </div>
+        ${this._renderSessionChart(axis.buckets, "energy", "", own)}
+      </div>`;
+
+    // More than one device: each with its share, the largest first.
+    let devices = "";
+    if (own.length > 1) {
+      const max = Math.max(...own.map(s => s.kwh), 0.1);
+      const rows = [...own].sort((a, b) => b.kwh - a.kwh).map(s => `
+        <div class="stats-group-row">
+          <div class="stats-group-top">
+            <span class="stats-group-name">${escHtml(s.label)}</span>
+            <span class="stats-group-val">${kwh(s.kwh)} kWh</span>
+          </div>
+          <div class="stats-group-bar"><span style="width:${(s.kwh / max * 100).toFixed(1)}%;background:${s.color}"></span></div>
+        </div>`).join("");
+      devices = `
+      <div class="stats-section">
+        <div class="stats-section-head">
+          <span class="stats-section-title">${this._t("statsByDevice")}</span>
+        </div>
+        <div class="stats-groups">${rows}</div>
+      </div>`;
+    }
+
+    return `<div class="stats">${head}${hero}${chart}${devices}</div>`;
+  },
+
   _renderStatsFooterSessions(sessions) {
     const scope = this._footerScope();
     const k = this._sessionStats(sessions, scope);
@@ -511,6 +741,7 @@ export const statisticsView = {
   // or the first sessions request are on their way it shows the header and a
   // placeholder, without the API or on an error the header and a note.
   _renderStatsBlock() {
+    if (this._statsKindCur() === "heating") return this._renderStatsBlockHeating();
     const res = this._hasCmd("sessions") ? this._wsSessions() : null;
     if (res?.data && Array.isArray(res.data.sessions)) {
       return this._renderStatsBlockSessions(this._statsSessions(res.data.sessions));
@@ -521,7 +752,7 @@ export const statisticsView = {
       return `
           <div>
             ${head}
-            ${this._renderStatsScopeTabs()}
+            ${this._renderStatsTabsRow()}
             <div class="stats-chart-loading">…</div>
           </div>`;
     }
@@ -535,6 +766,7 @@ export const statisticsView = {
     this._fresh("button.stats-period-tab").forEach(btn => {
       btn.addEventListener("click", () => {
         if      (btn.dataset.scope)  this._statsScope  = btn.dataset.scope;
+        else if (btn.dataset.statsKind) this._statsKind = btn.dataset.statsKind;
         else if (btn.dataset.metric) this._statsMetric = btn.dataset.metric;
         else if (btn.dataset.group)  this._statsGroup  = btn.dataset.group;
         this._render();
@@ -690,6 +922,8 @@ export const statsCss = `
         border: 1px solid var(--divider-color, #e5e7eb); border-radius: 999px;
       }
       .stats-scope .stats-period-tab { border: 0; padding: 2px 12px; }
+      .stats-tabs-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+      .stats-tabs-row .stats-scope { align-self: auto; }
       .stats-overview { display: flex; flex-direction: column; gap: 6px; }
       .stats-hero { display: flex; align-items: flex-end; justify-content: space-between; gap: 6px 16px; flex-wrap: wrap; }
       .stats-hero-main, .stats-hero-stat { display: flex; flex-direction: column; gap: 2px; }
