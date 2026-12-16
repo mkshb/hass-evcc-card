@@ -116,6 +116,16 @@ export const debugView = {
   // tables alike: loadpoints as lp_N in the order discovery finds them,
   // vehicles as vehicle_N (compared without case, as the card does). A name
   // the installation does not have gets the next number.
+  // The energy history probe in one line: how many loadpoint series evcc
+  // keeps and which heating devices the statistics find among them (names
+  // left out of a masked report).
+  _debugEnergyHistory(d, mask = false) {
+    const list = Array.isArray(d?.series) ? d.series.filter(s => s?.group === "loadpoint") : [];
+    const found = (this._heatSeries({ data: d }) ?? []).filter(s => s.slots.length).map(s => s.title);
+    const heat = mask ? String(found.length) : (found.join(", ") || "none");
+    return `${list.length} loadpoint series, heating: ${heat}`;
+  },
+
   _debugMasks() {
     const prefix = this._getPrefix();
     const lps      = this._hass ? Object.keys(discoverEntities(this._hass, prefix).loadpoints) : [];
@@ -331,6 +341,9 @@ ${this._renderDisabledSection()}
                     if (this._hasCmd("sessions"))
                       items.push(fmtProbe("sessions", "sessions::",
                         d => `${Array.isArray(d?.sessions) ? d.sessions.length : 0} sessions`));
+                    if (this._hasCmd("energy_history"))
+                      items.push(fmtProbe("energy history", this._energyHistoryKey(...this._statsHeatArgs(null)),
+                        d => escHtml(this._debugEnergyHistory(d))));
                     return items.join("\n");
                   })()
             }
@@ -456,6 +469,9 @@ ${this._renderDisabledSection()}
       if (this._hasCmd("sessions"))
         probe("sessions", "sessions::",
           d => `${Array.isArray(d?.sessions) ? d.sessions.length : 0} sessions`);
+      if (this._hasCmd("energy_history"))
+        probe("energy history", this._energyHistoryKey(...this._statsHeatArgs(null)),
+          d => this._debugEnergyHistory(d, maskNames));
     }
     out.push(``);
 

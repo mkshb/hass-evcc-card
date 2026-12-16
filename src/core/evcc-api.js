@@ -51,11 +51,15 @@ export const evccApi = {
         // so the plan preview targets the right loadpoint without guessing.
         // The same list carries evcc's title of each loadpoint, the name the
         // card shows wherever it names a loadpoint (_loadpointTitle).
+        // `heating` marks the loadpoints the statistics count as heating
+        // (energy history) instead of as charging (sessions).
         this._lpIndexMap = {};
         this._lpTitleMap = {};
+        this._lpHeatingMap = {};
         for (const lp of (Array.isArray(res?.loadpoints) ? res.loadpoints : [])) {
           if (lp && lp.id != null && lp.index != null) this._lpIndexMap[lp.id] = Number(lp.index);
           if (lp && lp.id != null && lp.name) this._lpTitleMap[lp.id] = String(lp.name);
+          if (lp && lp.id != null) this._lpHeatingMap[lp.id] = lp.heating === true;
         }
       })
       .catch(e => {
@@ -98,6 +102,7 @@ export const evccApi = {
   _prefetchDebugProbes() {
     if (this._hasCmd("forecast"))     this._wsForecast("grid");
     if (this._hasCmd("sessions"))     this._wsSessions();
+    if (this._hasCmd("energy_history")) this._statsHeatHistory(null);
     // plan_preview needs a loadpoint — skip here, probe only in debug report.
   },
 
@@ -178,6 +183,19 @@ export const evccApi = {
     if (month != null) params.month = month;
     return this._wsFetch("evcc_intg/sessions", params, `sessions:${year ?? ""}:${month ?? ""}`, 5 * 60 * 1000);
   },
+
+  // evcc's energy history of the loadpoints (ha-evcc with energy_history):
+  // { series: [{ title, group, isTemp?, data: [{ start, end, energy, ... }] }], currency }.
+  // `from`/`to` are RFC3339, `aggregate` day or month. ha-evcc keeps an answer
+  // until evcc has written its next 15 min slot, so the TTL only bounds how
+  // long the current period on screen may lag behind.
+  _wsEnergyHistory(from, to, aggregate) {
+    if (!this._hasCmd("energy_history")) return null;
+    return this._wsFetch("evcc_intg/energy_history", { from, to, aggregate, group: "loadpoint" },
+      this._energyHistoryKey(from, to, aggregate), 5 * 60 * 1000);
+  },
+
+  _energyHistoryKey(from, to, aggregate) { return `energy_history:${aggregate}:${from}:${to}`; },
 
   // Canonical params + cache key for a plan_preview request. Shared by every
   // call site so the cached-read, the fetch and the invalidation all agree.

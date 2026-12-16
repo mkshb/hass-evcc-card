@@ -154,8 +154,9 @@ def done(page):
 def open_card(page, port, config=None, mode=None, dark=False, width=400, lang="de", ws=True, set=None, disable=None,
               rename=None, attrs=None, tariff=None, second=None, wsname=None, admin=True, drop=None,
               vehicle_device=True, optimizer=False, battery_ext=False, optimize=False, caps_version=None, caps_late=0, dynamic=False,
-              automatic=None, move=None):
+              automatic=None, move=None, energy_history=False):
     q = {"w": width, "lang": lang}
+    if energy_history: q["eh"] = 1 if energy_history is True else energy_history
     if dynamic: q["dyn"] = 1 if dynamic is True else dynamic
     if caps_version: q["capsver"] = caps_version
     if caps_late: q["capslate"] = caps_late
@@ -1334,6 +1335,142 @@ def stats_period(browser, port, t):
       const d = document.createElement("div"); d.innerHTML = html;
       return [...d.querySelectorAll("svg text")].map(e => e.textContent).filter(s => /^[0-9]/.test(s)); }""")
     t.check(axis == ["0,00", "0,05", "0,10", "0,15"], "an axis step of 0.05 reads 0,00 0,05 0,10 0,15", str(axis))
+    done(page)
+
+
+def stats_heating(browser, port, t):
+    """The heating view of the stats mode (#224): with ha-evcc's energy_history
+    the heating loadpoints are read from evcc's energy history and leave the
+    charging view (sessions). The mock generates the history (test/mock-hass.js),
+    the expected sums are computed here from the same formula."""
+    import math
+    from datetime import date, timedelta
+    def wp(d):   # the heat pump of the mock, kWh per day, rounded like Math.round
+        return math.floor((14 + 11 * math.cos(2 * math.pi * ((d.month - 1) * 30.4 + d.day - 15) / 365)) * 10 + 0.5) / 10
+    days = [date(2025, 7, 1) + timedelta(n) for n in range((date(2026, 9, 18) - date(2025, 7, 1)).days + 1)]
+    want = lambda pick: sum(wp(d) for d in days if pick(d))
+    # like the card's kWh figures: whole above 100, else one decimal with a point
+    shown = lambda v: str(math.floor(v + 0.5)) if v >= 100 else f"{v:.1f}"
+    hero = lambda page: page.evaluate("() => window.__card.shadowRoot.querySelector('.stats-hero-val')?.firstChild?.textContent.trim() || ''")
+    kinds = lambda page: page.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('[data-stats-kind]')].map(b => b.dataset.statsKind + (b.classList.contains('active') ? '*' : ''))")
+    calls = lambda page: page.evaluate("window.__hass.wsCalls.filter(c => c.type === 'evcc_intg/energy_history')")
+    def kind(page, k):
+        page.locator(in_card(f'[data-stats-kind="{k}"]')).click(); settle(page)
+    def scope(page, k):
+        page.locator(in_card(f'.stats-period-tab[data-scope="{k}"]')).click(); settle(page)
+
+    t.group("stats_heating - without energy_history")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "stats", "stats_period": "total"})
+    t.check(kinds(page) == [] and hero(page).startswith("2532") and not errors,
+            "an ha-evcc without the command: no switch, the heat pump's sessions count as before", f"{kinds(page)} {hero(page)}")
+    done(page)
+
+    t.group("stats_heating - charging view")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "stats", "stats_period": "total"}, energy_history=True)
+    t.check(kinds(page) == ["charging*", "heating"], "the switch shows charging first", str(kinds(page)))
+    t.check(hero(page).startswith("2431") and not errors, "charging leaves the heating loadpoint's sessions out", f"{hero(page)}; {'; '.join(errors)[:120]}")
+    groups = page.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('.stats-group-name')].map(e => e.textContent.trim())")
+    t.check("WP" not in groups, "and its breakdown too", str(groups))
+    t.check(calls(page) == [], "the charging view asks for no energy history", str(calls(page)))
+    done(page)
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "site"}, energy_history=True)
+    foot = page.locator(in_card(".stats-footer .sf-val")).first.inner_text().strip()
+    t.check(foot.startswith("2431") and not errors, "the footer under site counts charging only", foot)
+    done(page)
+
+    t.group("stats_heating - heating view")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "stats", "stats_period": "month"}, energy_history=True)
+    kind(page, "heating")
+    t.check(kinds(page) == ["charging", "heating*"], "the switch turns to heating", str(kinds(page)))
+    sep = want(lambda d: d.year == 2026 and d.month == 9)
+    t.check(hero(page) == shown(sep), "month: the heat pump's energy of September 2026", f"{hero(page)} vs {shown(sep)}")
+    label = page.locator(in_card(".stats-section-title")).first.inner_text().strip()
+    bars = page.locator(in_card(".stats-chart-svg rect[fill='var(--primary-color)']")).count()
+    t.check(bars == 18, "one bar per day up to today", f"{bars} bars, section {label}")
+    c = calls(page)
+    t.check(len(c) == 2 and {x["aggregate"] for x in c} == {"day", "month"} and all(x.get("group") == "loadpoint" for x in c),
+            "two requests: the months since the start and the days of the month", json.dumps(c))
+    day = next((x for x in c if x["aggregate"] == "day"), {})
+    t.check(day.get("from") == "2026-08-31T00:00:00Z" and day.get("to") == "2026-10-02T00:00:00Z",
+            "the days of the month with a day of margin on each side", json.dumps(day))
+    # tooltip of a bar: the device and its energy
+    page.locator(in_card('.evcc-bar[data-idx="0"]')).hover(); page.wait_for_timeout(50)
+    tip = page.locator(in_card(".evcc-chart-tooltip")).inner_text()
+    t.check("WP" in tip and shown(wp(date(2026, 9, 1))) in tip, "the tooltip names the device and the day's energy", tip.replace("\n", " "))
+    page.locator(in_card('.stats-step-btn[data-stats-step="prev"]')).click(); settle(page)
+    aug = want(lambda d: d.year == 2026 and d.month == 8)
+    t.check(hero(page) == shown(aug), "a step back shows August", f"{hero(page)} vs {shown(aug)}")
+    n = len(calls(page))
+    page.locator(in_card('.stats-step-btn[data-stats-step="next"]')).click(); settle(page)
+    t.check(len(calls(page)) == n and hero(page) == shown(sep), "and forward again from the cache", f"{len(calls(page))} vs {n}")
+    scope(page, "year")
+    y26 = want(lambda d: d.year == 2026)
+    bars = page.locator(in_card(".stats-chart-svg rect[fill='var(--primary-color)']")).count()
+    t.check(hero(page) == shown(y26) and bars == 9, "year: 2026 in nine month bars", f"{hero(page)} vs {shown(y26)}, {bars} bars")
+    t.check(len(calls(page)) == n, "the year needs no request of its own", str(len(calls(page))))
+    scope(page, "total")
+    t.check(hero(page) == shown(want(lambda d: True)), "total: everything since July 2025", f"{hero(page)} vs {shown(want(lambda d: True))}")
+    scope(page, "month")
+    page.evaluate("() => { const c = window.__card; c._statsYearSel = 2025; c._statsMonthSel = 6; c._lastRenderKey = null; c._render(); }"); settle(page)
+    prev = page.locator(in_card('.stats-step-btn[data-stats-step="prev"]'))
+    t.check(prev.is_disabled() and hero(page) == shown(want(lambda d: d.year == 2025 and d.month == 7)),
+            "the stepper stops at the first month of the history", f"disabled={prev.is_disabled()} {hero(page)}")
+    page.evaluate("() => { const c = window.__card; c._statsYearSel = 2026; c._statsMonthSel = 11; c._lastRenderKey = null; c._render(); }"); settle(page)
+    t.check(hero(page) == "0.0" and page.locator(in_card(".stats-chart-loading")).inner_text().strip() == "Keine Heizenergie",
+            "a month without energy says so", hero(page))
+    kind(page, "charging")
+    t.check(page.locator(in_card(".stats-hero .stats-lbl")).first.inner_text().strip().lower() == "geladen gesamt" and not errors,
+            "back to charging", "; ".join(errors)[:200])
+    # evcc's calendar day, whatever the time zone of the browser
+    filed = page.evaluate("""() => window.__card._heatSeries({ data: { series: [{ group: "loadpoint", title: "WP",
+        data: [{ start: "2026-09-01T00:00:00+14:00", energy: 3 }, { start: "2026-08-31T00:00:00-12:00", energy: 4 }] },
+        { group: "pv", title: "WP", data: [{ start: "2026-09-01T00:00:00Z", energy: 99 }] }] } })""")
+    t.check(filed == [{"title": "WP", "slots": [{"y": 2026, "m": 8, "d": 1, "kwh": 3}, {"y": 2026, "m": 7, "d": 31, "kwh": 4}]}],
+            "slots are filed under evcc's date, series of other groups are dropped", json.dumps(filed))
+    done(page)
+
+    t.group("stats_heating - which views exist")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "stats", "stats_period": "total", "stats_exclude_loadpoints": ["wp"]}, energy_history=True)
+    t.check(kinds(page) == [] and hero(page).startswith("2431") and calls(page) == [] and not errors,
+            "the heat pump left out by the config: charging only", f"{kinds(page)} {hero(page)}")
+    done(page)
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "stats", "stats_period": "total", "stats_exclude_loadpoints": ["openwb"]}, energy_history=True)
+    t.check(kinds(page) == [] and hero(page) == shown(want(lambda d: True)) and not errors,
+            "only a heating loadpoint left: the heating view without the switch", f"{kinds(page)} {hero(page)}")
+    done(page)
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "stats", "stats_period": "month"}, energy_history="two")
+    kind(page, "heating")
+    rows = page.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('.stats-group-row')].map(r => r.querySelector('.stats-group-name').textContent.trim() + ' ' + r.querySelector('.stats-group-val').textContent.trim())")
+    legend = page.evaluate("() => [...window.__card.shadowRoot.querySelectorAll('.stats-legend .sl-item')].map(e => e.textContent.trim())")
+    stab = sum(2.5 for n, d in enumerate(days) if n % 2 == 0 and d.year == 2026 and d.month == 9)
+    t.check(rows == [f"WP {shown(sep)} kWh", f"Heizstab {shown(stab)} kWh"] and legend == ["WP", "Heizstab"] and not errors,
+            "two heating devices: stacked, in the legend and by device", f"{rows} {legend}")
+    t.check(hero(page) == shown(sep + stab), "the total adds both", f"{hero(page)} vs {shown(sep + stab)}")
+    done(page)
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "stats", "stats_period": "month", "language": "en"}, energy_history="fail")
+    kind(page, "heating")
+    note = page.locator(in_card(".stats-note")).inner_text().strip() if page.locator(in_card(".stats-note")).count() else ""
+    loc = json.loads((ROOT / "dist/locales/en.json").read_text(encoding="utf-8"))
+    t.check(note == loc["statsUnavailable"], "a failed request: the note in place of the data", note)
+    done(page)
+
+    t.group("stats_heating - debug view")
+    page = new_page(browser, 480, 2400)
+    errors = open_card(page, port, config={"mode": "debug"}, energy_history=True)
+    text = page.locator(in_card(".debug-section")).filter(has_text="WebSocket API").inner_text()
+    line = next((l for l in text.splitlines() if l.startswith("energy history")), "")
+    t.check(line == "energy history: 2 loadpoint series, heating: WP" and not errors, "the probe counts the series and names the heating device", line or text[:200])
+    report = page.evaluate("() => window.__card._buildDebugReport(true)")
+    rline = next((l for l in report.splitlines() if l.startswith("- energy history")), "")
+    t.check(rline == "- energy history: 2 loadpoint series, heating: 1", "the masked report gives the number only", rline)
     done(page)
 
 
@@ -6774,7 +6911,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

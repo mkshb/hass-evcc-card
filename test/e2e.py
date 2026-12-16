@@ -81,6 +81,12 @@ def demo_sessions():
     return s.get("result", s) if isinstance(s, dict) else s
 
 
+def demo_capabilities(page):
+    """ha-evcc's capabilities for the demo entry."""
+    entry = next(e["entry_id"] for e in ws(page, {"type": "config_entries/get", "domain": "evcc_intg"}) if "demo" in e["title"].lower())
+    return ws(page, {"type": "evcc_intg/capabilities", "entry_id": entry})
+
+
 def demo_vehicles():
     """{evcc name: (title, slug)} of the demo vehicles; ha-evcc builds the vehicle entities from the slug."""
     return {name: (v["title"], slugify(v["title"])) for name, v in (evcc_state().get("vehicles") or {}).items()}
@@ -770,7 +776,11 @@ def stats(page, t):
     second card that leaves the heat pump out by its loadpoint key while the
     sessions name it by its title."""
     t.group("e2e stats - the card's sums against evcc's sessions")
-    sessions = demo_sessions()
+    hp_title = "Heat pump"
+    # With ha-evcc's energy_history the heat pump has a heating view of its own
+    # and leaves the charging statistics; without it, it counts as before.
+    heating = "energy_history" in demo_capabilities(page).get("commands", [])
+    sessions = [s for s in demo_sessions() if not (heating and s.get("loadpoint") == hp_title)]
     if not sessions:
         t.fail("evcc has charging sessions to sum up", "the demo returned none"); return
     # As the card prints the energy: whole kWh from 100 on, one decimal below.
@@ -780,7 +790,6 @@ def stats(page, t):
         return fmt(sum(s.get("chargedEnergy") or 0 for s in sel)), str(len(sel))
     # created carries the offset of the evcc host, the same day and month the card reads in Europe/Berlin
     months = sorted({s["created"][:7] for s in sessions})
-    hp_title = "Heat pump"
     only_hp = {s.get("vehicle") for s in sessions if s.get("loadpoint") == hp_title} \
               - {s.get("vehicle") for s in sessions if s.get("loadpoint") != hp_title}
 
@@ -824,6 +833,33 @@ def stats(page, t):
     t.check(not left, "and what only charges at the heat pump leaves the breakdown", f"groups {got['groups']}, heat pump only {sorted(only_hp)}")
     page.screenshot(path=str(OUT / "stats-total.png"), full_page=True)
     t.check(not ERRORS, "no card errors", "; ".join(ERRORS)[:200])
+
+    if not heating:
+        print("  (ha-evcc without energy_history: no heating view to check)")
+        return
+    t.group("e2e stats - the heating view against evcc's energy history")
+    kinds = lambda i: cards.nth(i).evaluate("el => [...el.shadowRoot.querySelectorAll('[data-stats-kind]')].map(b => b.dataset.statsKind)")
+    t.check(kinds(0) == ["charging", "heating"] and kinds(1) == [],
+            "the plain card offers charging and heating, the one without the heat pump charging only", f"{kinds(0)} / {kinds(1)}")
+    # evcc's own sums per month for the heat pump, from evcc directly
+    hist = evcc("history/energy?aggregate=month&group=loadpoint&from=2000-01-01T00:00:00Z&to=2100-01-01T00:00:00Z")
+    hp = next((x for x in hist or [] if x.get("title") == hp_title), {"data": []})
+    by_month = {d["start"][:7]: d["energy"] for d in hp["data"]}
+    click(0, '[data-stats-kind="heating"]')
+    click(0, '.stats-period-tab[data-scope="month"]')
+    page.wait_for_timeout(1000)
+    got = read(0)
+    # the month the card has selected (the stepper above moved it)
+    cur = cards.nth(0).evaluate("el => `${el._statsYearSel}-${String(el._statsMonthSel + 1).padStart(2, '0')}`")
+    t.check(got["kwh"] == fmt(by_month.get(cur, 0)), f"month {cur}: the heat pump's energy as in evcc's energy history",
+            f"card {got['kwh']} kWh ({got['step']}), evcc {fmt(by_month.get(cur, 0))} kWh")
+    click(0, '.stats-period-tab[data-scope="total"]')
+    page.wait_for_timeout(1000)
+    got = read(0)
+    t.check(got["kwh"] == fmt(sum(by_month.values())), "total: the heat pump's energy as in evcc's energy history",
+            f"card {got['kwh']} kWh, evcc {fmt(sum(by_month.values()))} kWh")
+    page.screenshot(path=str(OUT / "stats-heating.png"), full_page=True)
+    t.check(not ERRORS, "no card errors in the heating view", "; ".join(ERRORS)[:200])
 
 
 FORM = "window.__e2eEd?.shadowRoot.querySelector('ha-form')"
