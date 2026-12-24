@@ -308,6 +308,29 @@ def render_smoke(browser, port, t):
     t.check(len(rows) == 1 and rows[0].endswith(" kWh") and rows[0] != "0,0 kWh" and rows[0] != "0.0 kWh", "a counter with a value shows it in kWh", str(rows))
     done(page)
 
+    # evcc's battery_energy is what the battery gave, battery_return_energy what
+    # it took in. ha-evcc creates both disabled, so the test enables them.
+    page = new_page(browser, 480, 1800)
+    errors = open_card(page, port, config={"mode": "site"})
+    page.evaluate("""() => { const h = window.__hass, states = { ...h.states }, entities = { ...h.entities };
+      for (const [id, state] of [["sensor.evcc_battery_energy", "900"], ["sensor.evcc_battery_return_energy", "1000"]]) {
+        states[id] = { entity_id: id, state, attributes: { unit_of_measurement: "kWh" } };
+        entities[id] = { entity_id: id, platform: "evcc_intg" };
+      }
+      h.states = states; h.entities = entities; window.__card.hass = { ...h }; }""")
+    settle(page)
+    rows = page.evaluate("""() => { const card = window.__card, out = [];
+      card.addEventListener("hass-more-info", e => { e.stopPropagation(); out.at(-1).push(e.detail.entityId); });
+      for (const r of card.shadowRoot.querySelectorAll('.site-row[data-more-info^="sensor.evcc_battery_"][data-more-info$="_energy"]')) {
+        out.push([r.querySelector(".site-row-name").textContent.trim(), r.querySelector(".site-row-pw").textContent.trim()]);
+        r.click();
+      }
+      return out; }""")
+    t.check(not errors and rows == [["Batterie laden", "1000 kWh", "sensor.evcc_battery_return_energy"],
+                                    ["Batterie entladen", "900 kWh", "sensor.evcc_battery_energy"]],
+            "battery totals: charged is the return energy, discharged the energy, value and click alike", f"{rows} {errors}")
+    done(page)
+
     # The range, the current and the SoC limits of a loadpoint without a
     # number: a dash for the range and the current, no marker at NaN.
     t.group("render - loadpoint values without a number")
