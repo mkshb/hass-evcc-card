@@ -3071,6 +3071,7 @@ def contracts(browser, port, t):
     page.locator(in_card("input.plan-time-input")).fill("2026-09-18T14:00"); page.wait_for_timeout(300)
     t.check(not save.is_disabled() and page.locator(in_card(".plan-past")).count() == 0,
             "a time ahead of now unlocks it again", "")
+    settle(page)   # the preview of the new time still renders, and would lock the button before the click
     page.clock.set_fixed_time("2026-09-18T15:00:00+02:00")
     save.click(); page.wait_for_timeout(400)
     t.check(len(svc(page)) == n and page.locator(in_card(".plan-past")).count() == 1,
