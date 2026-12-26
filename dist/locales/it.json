@@ -354,6 +354,7 @@
   "planPreviewCost": "Costo stimato",
   "planPreviewCo2": "Emissione media CO₂",
   "planPreviewNoCharge": "Nessuna ricarica necessaria per questo obiettivo.",
+  "planPreviewWaiting": "Non ci sono ancora dati tariffari per questo periodo. evcc pianificherà appena saranno disponibili.",
   "phaseAuto": "Auto",
   "editorElementStatsFooter": "Riepilogo statistiche",
   "editorNoLoadpointsFound": "Nessun punto di ricarica trovato",

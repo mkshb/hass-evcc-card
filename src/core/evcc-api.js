@@ -2,6 +2,7 @@ import { discoverEntities } from "./entity-discovery.js";
 import { HA_EVCC_MIN_VERSION } from "./constants.js";
 import { versionBelow } from "../utils/version.js";
 import { stateVal } from "../utils/state.js";
+import { evccDate } from "../utils/format.js";
 
 // ha-evcc WebSocket data API (capabilities, forecast, sessions, plan_preview). Methods are mixed into EvccCard.prototype.
 export const evccApi = {
@@ -257,6 +258,25 @@ export const evccApi = {
     if (cached) return cached.result;
     if (prime && !this._wsInflight[cacheKey]) this._wsPlanPreview(opts);
     return null;
+  },
+
+  // A preview without a plan because the target lies beyond the known prices:
+  // asked for again once the forecast reaches far enough for evcc to plan
+  // (planner.go puts the plan off while the time after the last price covers
+  // the whole charging duration). At most once per end of the prices, so an
+  // evcc that still has no plan is not asked in a loop, and an idle card asks
+  // for nothing.
+  _refreshWaitingPreview(lpName, opts, preview, targetTs) {
+    const rates = this._wsForecast(preview.smartCostType === "co2" ? "planner" : "grid")?.data?.rates;
+    if (!rates?.length) return;
+    const last = Math.max(...rates.map(r => evccDate(r.end)?.getTime() ?? 0));
+    if (targetTs - last >= preview.duration * 1000) return;
+    const cacheKey = this._planPreviewKey(opts);
+    const asked    = `${cacheKey}|${last}`;
+    if (this._planPreviewAsked[lpName] === asked) return;
+    this._planPreviewAsked[lpName] = asked;
+    // TTL 0: the answer held may be younger than its usual minute.
+    this._wsFetch("evcc_intg/plan_preview", this._planPreviewParams(opts), cacheKey, 0);
   },
 
   // The evcc loadpoint index (1-based) that plan_preview and the loadpoint plan

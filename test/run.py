@@ -2006,6 +2006,61 @@ def interactions(browser, port, t):
     t.check(n2 == n1, "a render with unchanged settings fetches nothing", f"{n1} -> {n2}")
     done(page)
 
+    # evcc answers without a plan for three reasons, told apart by the duration (#226).
+    # window.__plan replaces the plan answer, window.__gapH sets how long before the target the prices end.
+    def empty_plan(answer, gap_h):
+        """The preview with the prices ending gap_h hours before the target."""
+        page = new_page(browser, 480, 1200)
+        errors = open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]})
+        page.evaluate("""([answer, gapH]) => { const hass = window.__hass, ws = hass.callWS;
+          window.__plan = answer; window.__gapH = gapH;
+          hass.callWS = msg => ws(msg).then(r => {
+            if (msg.type === 'evcc_intg/plan_preview') { window.__target = Date.parse(msg.timestamp); return window.__plan ?? r; }
+            if (msg.type === 'evcc_intg/forecast' && msg.kind === 'grid') {
+              const end = window.__target - window.__gapH * 3600000;
+              return { ...r, rates: [{ start: new Date(end - 3600000).toISOString(), end: new Date(end).toISOString(), value: 0.3 }] };
+            }
+            return r; });
+          const c = window.__card; c._wsCache = {}; c.hass = { ...hass }; }""", [answer, gap_h])
+        page.locator(in_card("button.plan-soc-val")).click()
+        page.locator(in_card(".slider-edit-input")).fill("80"); page.locator(in_card("[data-edit-ok]")).click()
+        page.wait_for_timeout(1500); settle(page)
+        return page, errors
+    def previews(page):
+        return len([c for c in page.evaluate("window.__hass.wsCalls") if c["type"] == "evcc_intg/plan_preview"])
+    def new_prices(page, gap_h):
+        """The forecast is due again and now ends gap_h hours before the target."""
+        page.evaluate("g => { window.__gapH = g; delete window.__card._wsCache['forecast:grid']; }", gap_h)
+        push_states(page); page.wait_for_timeout(1200); settle(page)
+    loc = json.loads((ROOT / "dist/locales/de.json").read_text(encoding="utf-8"))
+    base = {"power": 11000, "smartCostType": "price", "currency": "EUR"}
+    text = lambda page: page.locator(in_card(".plan-preview")).inner_text()
+
+    page, errors = empty_plan({**base, "duration": 0, "plan": None}, 7)
+    t.check(loc["planPreviewNoCharge"] in text(page) and not errors, "no plan, duration 0: no charging needed", text(page))
+    done(page)
+    page, errors = empty_plan({"smartCostType": "price", "currency": "EUR"}, 7)
+    t.check(loc["planPreviewError"] in text(page) and not errors, "no plan, no duration: preview unavailable", text(page))
+    done(page)
+
+    page, errors = empty_plan({**base, "duration": 10800, "plan": None}, 7)
+    t.check(loc["planPreviewWaiting"] in text(page) and "3 h" in text(page) and loc["planPreviewNoCharge"] not in text(page) and not errors,
+            "no plan, duration 3 h: waits for the prices and shows the duration", text(page))
+    n0 = previews(page)
+    push_states(page); settle(page)
+    new_prices(page, 5)
+    t.check(previews(page) == n0, "prices that still end too early ask for no preview", f"{n0} -> {previews(page)}")
+    new_prices(page, 1)
+    n1 = previews(page)
+    push_states(page); settle(page); push_states(page); settle(page)
+    t.check(n1 == n0 + 1 and previews(page) == n1 and loc["planPreviewWaiting"] in text(page),
+            "prices that reach far enough ask once, also when evcc still has no plan", f"{n0} -> {n1} -> {previews(page)}")
+    page.evaluate("window.__plan = null")   # evcc plans from here on
+    new_prices(page, 0)
+    t.check(previews(page) == n1 + 1 and page.locator(in_card(".plan-preview svg rect")).count() > 0 and loc["planPreviewWaiting"] not in text(page),
+            "and the plan replaces the note once evcc has one", f"{n1} -> {previews(page)}: {text(page)[:80]}")
+    done(page)
+
     # --- hide_settings + slider_steps ---------------------------------------------------
     t.group("config - hide_settings / slider_steps")
     page = new_page(browser, 480, 1200)

@@ -438,8 +438,9 @@ export const planningView = {
     // Never refetches on its own → an idle plan card makes zero backend calls.
     // While an input change waits for its debounced fetch (_requestPlanPreview),
     // nothing is primed: that fetch asks for the value the input ends on.
-    const res = this._wsPlanPreviewCached({ loadpoint: lpIdx, kind: target.kind, value: target.value, timestamp: ts,
-                                            settings: this._planSettingsKey(lpName) }, !this._planPreviewDebounce[lpName]);
+    const opts = { loadpoint: lpIdx, kind: target.kind, value: target.value, timestamp: ts, settings: this._planSettingsKey(lpName) };
+    const settled = !this._planPreviewDebounce[lpName];
+    const res = this._wsPlanPreviewCached(opts, settled);
     if (!res) {
       return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div></div>`;
     }
@@ -447,8 +448,18 @@ export const planningView = {
       return `<div class="plan-preview"><div class="plan-preview-error">${this._t("planPreviewError")}</div></div>`;
     }
     const preview = res.data;
-    if (!preview || !Array.isArray(preview.plan) || preview.plan.length === 0) {
-      return `<div class="plan-preview"><div class="plan-preview-info">${this._t("planPreviewNoCharge")}</div></div>`;
+    // Without a plan the duration says why, as in evcc's own UI: 0 is a target
+    // already reached, more is a plan evcc puts off because the target lies
+    // beyond the known prices (#226). ha-evcc answers without a duration when
+    // it could not ask evcc.
+    if (!Array.isArray(preview?.plan) || preview.plan.length === 0) {
+      if (preview?.duration > 0) {
+        if (settled) this._refreshWaitingPreview(lpName, opts, preview, d.getTime());
+        return `<div class="plan-preview">${this._renderPlanPreviewSummary(preview)}<div class="plan-preview-info">${this._t("planPreviewWaiting")}</div></div>`;
+      }
+      return preview?.duration === 0
+        ? `<div class="plan-preview"><div class="plan-preview-info">${this._t("planPreviewNoCharge")}</div></div>`
+        : `<div class="plan-preview"><div class="plan-preview-error">${this._t("planPreviewError")}</div></div>`;
     }
 
     // Fetch matching forecast for background bars.

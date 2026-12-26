@@ -354,6 +354,7 @@
   "planPreviewCost": "Szacowany koszt",
   "planPreviewCo2": "CO₂ emisja ⌀",
   "planPreviewNoCharge": "Ładowanie nie jest potrzebne dla tego celu.",
+  "planPreviewWaiting": "Brak jeszcze danych taryfowych dla tego okresu. evcc zaplanuje ładowanie, gdy będą dostępne.",
   "phaseAuto": "Auto",
   "editorElementStatsFooter": "Stopka statystyk",
   "editorNoLoadpointsFound": "Nie znaleziono punktów ładowania",

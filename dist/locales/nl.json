@@ -354,6 +354,7 @@
   "planPreviewCost": "Geschatte kosten",
   "planPreviewCo2": "CO₂ emissie ⌀",
   "planPreviewNoCharge": "Geen oplading nodig voor dit doel.",
+  "planPreviewWaiting": "Voor deze periode zijn er nog geen tariefgegevens. evcc plant zodra ze beschikbaar zijn.",
   "phaseAuto": "Auto",
   "editorElementStatsFooter": "Statistiekvoettekst",
   "editorNoLoadpointsFound": "Geen laadpunten gevonden",
