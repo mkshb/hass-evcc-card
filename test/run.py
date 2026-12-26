@@ -2307,6 +2307,96 @@ def interactions(browser, port, t):
     done(page)
 
 
+def slider_touch(browser, port, t):
+    """A finger that comes down on a slider to scroll the page. The browser moves
+    the thumb, then ends the touch with pointercancel: the card must not stay
+    locked, write nothing and show the state again. Chromium gets real touches
+    (CDP), WebKit the events Chromium was seen to send."""
+    t.group("slider touch - scrolling over a slider")
+    real = t.browser == "chromium"
+    root = "window.__card.shadowRoot"
+    lp   = {"mode": "loadpoint", "loadpoint": "openwb"}
+    plan = {"mode": "plan", "loadpoint": "openwb"}
+    lim, soc = "number.evcc_openwb_limit_soc", "input.plan-soc-range"
+    boost    = "select.evcc_openwb_battery_boost_limit"
+
+    def finger(page, sel, dx, dy):
+        """One swipe on the slider, its panel unfolded, from just beside the thumb,
+        so the touch moves the value before the browser decides. Returns the
+        pointer events that ended it and whether the value moved."""
+        x, y = page.evaluate("""(sel) => { const i = %s.querySelector(sel);
+            document.body.style.height = "5000px";
+            for (let e = i; e; e = e.parentElement) if (getComputedStyle(e).display === "none") e.style.display = "block";
+            window.__ev = []; window.__moved = false; i.addEventListener("input", () => { window.__moved = true; });
+            for (const n of ["pointerup", "pointercancel"]) i.addEventListener(n, () => window.__ev.push(n));
+            const r = i.getBoundingClientRect(), f = (i.value - i.min) / (i.max - i.min);
+            return [r.x + 8 + (f - .1) * (r.width - 16), r.y + r.height / 2]; }""" % root, sel)
+        if not real:
+            page.evaluate("""([sel, up]) => { const i = %s.querySelector(sel), fire = n => i.dispatchEvent(new PointerEvent(n, { bubbles: true, pointerType: "touch" }));
+                fire("pointerdown"); i.value = Number(i.value) - 5; i.dispatchEvent(new Event("input", { bubbles: true }));
+                fire(up ? "pointerup" : "pointercancel"); }""" % root, [sel, dx != 0])
+        else:
+            cdp   = page.context.new_cdp_session(page)
+            touch = lambda kind, *pts: cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": a, "y": b} for a, b in pts]})
+            touch("touchStart", (x, y))
+            for i in range(1, 10):
+                touch("touchMove", (x + i * dx, y + i * dy)); page.wait_for_timeout(16)
+            touch("touchEnd")
+            cdp.detach()
+        settle(page)
+        return page.evaluate("[...new Set(window.__ev), window.__moved]")
+
+    shown = lambda page, sel: page.evaluate("(sel) => { const i = %s.querySelector(sel); return [i.value, i.nextElementSibling.textContent.trim()]; }" % root, sel)
+    for name, cfg, sel, sets in (("limit", lp, f'input[data-entity="{lim}"]', {}),
+                                 ("boost", lp, "input[data-boost-entity]", {boost: "80"}),
+                                 ("plan target", plan, soc, {})):
+        page = new_page(browser, 480, 1400)
+        errors = open_card(page, port, config=cfg, set=sets)
+        target = lambda: page.evaluate("(() => { const s = window.__card._planState.openwb; return s ? [s.soc, !!s.dirty] : null; })()")
+        was, plan_was = shown(page, sel), target()
+        ev = finger(page, sel, 0, -12)
+        t.check(ev[0] == "pointercancel" and len(ev) == 2 and not page.evaluate("window.__card._isDragging"), f"{name}: scrolling ends the drag", str(ev))
+        t.check(ev[-1], f"{name}: the touch had moved the value", str(ev))
+        t.check(shown(page, sel) == was and target() == plan_was, f"{name}: slider and value are back on the state",
+                f"{was} {plan_was} -> {shown(page, sel)} {target()}")
+        t.check(svc(page) == [], f"{name}: scrolling writes nothing", json.dumps(svc(page)))
+        # The card lives on: a change in HA is drawn.
+        page.evaluate("""() => { const h = window.__hass, m = "select.evcc_openwb_mode";
+            h.states = { ...h.states, [m]: { ...h.states[m], state: "off" } }; window.__card.hass = { ...h, states: h.states }; }""")
+        settle(page); page.wait_for_timeout(350)
+        t.check(page.evaluate("!window.__card._pendingRender && !window.__card._inputBusy()"), f"{name}: the next change in HA renders")
+        if cfg is lp:
+            t.check(page.evaluate(f"{root}.querySelector('button.mode-btn.active')?.dataset.value") == "off", f"{name}: the new mode is drawn")
+        # A sideways drag still is a choice, written once.
+        ev = finger(page, sel, -8, 0)
+        now = shown(page, sel)
+        t.check(ev == ["pointerup", True] and now != was, f"{name}: a sideways drag moves the slider", f"{ev} {was} -> {now}")
+        if name == "plan target":
+            t.check(target() == [int(now[0]), True] and svc(page) == [], "plan target: the drag sets the target", str(target()))
+        else:
+            t.check(len(svc(page)) == 1 and str(svc(page)[0]["data"].get("value", svc(page)[0]["data"].get("option"))) == now[0],
+                    f"{name}: the drag is written once", json.dumps(svc(page)))
+        t.check(not errors, f"{name}: no console errors", "; ".join(errors)[:200])
+        done(page)
+
+    # A target the user had chosen before survives the scrolling, and one that
+    # another card's plan reset has emptied meanwhile is not brought back.
+    page = new_page(browser, 480, 1400)
+    open_card(page, port, config=plan)
+    drag = """(between) => { const c = window.__card, i = c.shadowRoot.querySelector("input.plan-soc-range"), st = c._planState.openwb;
+        st.soc = 70; st.dirty = true; c._lastRenderKey = null; c._render();
+        const fire = n => i.dispatchEvent(new PointerEvent(n, { bubbles: true, pointerType: "touch" }));
+        fire("pointerdown"); i.value = 65; i.dispatchEvent(new Event("input", { bubbles: true }));
+        if (between) window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName: "openwb", cleared: true } }));
+        const during = st.soc; fire("pointercancel");
+        const s = c._planState.openwb; return [during, s.soc, !!s.dirty, i.value]; }"""
+    got = page.evaluate(drag, False)
+    t.check(got == [65, 70, True, "70"], "plan target: a choice made before the scrolling stays", str(got))
+    got = page.evaluate(drag, True)
+    t.check(got[0] is None and got[1] not in (65, 70) and got[2] is False and got[3] == str(got[1]), "plan target: a plan deleted meanwhile is not undone", str(got))
+    done(page)
+
+
 def price_display(browser, port, t):
     """Prices per kWh read in the currency's subunit, as evcc shows them: the
     limit sliders, their direct input, the chip and the session price."""
@@ -6934,7 +7024,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
