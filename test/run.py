@@ -3701,6 +3701,20 @@ def traffic(browser, port, t):
     done(page)
 
 
+def prio_drag(page, lp, onto, cancel=False):
+    """Drags a row of the priority list to the top of another one."""
+    hb = page.locator(in_card(f'.priority-row[data-lp="{lp}"] .priority-handle')).bounding_box()
+    tb = page.locator(in_card(f'.priority-row[data-lp="{onto}"]')).bounding_box()
+    x, y = hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2
+    page.mouse.move(x, y); page.mouse.down()
+    dy = 2 if lp == onto else (tb["y"] + (4 if tb["y"] < y else tb["height"] - 4)) - y
+    page.mouse.move(x, y + dy, steps=6)
+    if cancel:
+        page.evaluate("""() => { const d = window.__card._priorityDragging;
+          d.handle.dispatchEvent(new PointerEvent('pointercancel', { pointerId: d.pointerId, isPrimary: true })); }""")
+    page.mouse.up(); settle(page)
+
+
 def priority_dnd(browser, port, t):
     """Regression for #170: drag & drop reorder in priority mode, then apply."""
     t.group("priority - drag and drop (#170)")
@@ -3732,10 +3746,9 @@ def priority_dnd(browser, port, t):
     t.check(marked() == 0 and applyOff(), "the applied values read as current while HA has not answered", f"{marked()} marked")
     push_states(page, {"number.evcc_wp_priority": "1", "number.evcc_openwb_priority": "0"}); settle(page)
     t.check(marked() == 0 and applyOff() and order() == ["wp", "openwb"], "HA confirms them: nothing marked, the order stays", f"{marked()} marked {order()}")
-    # A later change in evcc is a change against the order on the card, also
-    # when it brings back a value applied before.
-    push_states(page, {"number.evcc_wp_priority": "0"}); settle(page)
-    t.check(marked() == 1 and not applyOff(), "a priority changed in evcc afterwards shows as a change", f"{marked()} marked")
+    # Confirmed, the order is no longer the user's: the list follows evcc again.
+    push_states(page, {"number.evcc_wp_priority": "0", "number.evcc_openwb_priority": "1"}); settle(page)
+    t.check(marked() == 0 and applyOff() and order() == ["openwb", "wp"], "a priority changed in evcc afterwards moves the row, nothing to apply", f"{marked()} marked {order()}")
     done(page)
 
     # A value evcc does not take: HA never reports it, the note runs out and
@@ -3746,13 +3759,87 @@ def priority_dnd(browser, port, t):
     page.evaluate("""() => { const c = window.__card; c._expectMs = 400;
       // HA takes the call, evcc never reports the value: nothing comes back.
       c._hass.callService = (domain, service, data) => { window.__hass.serviceCalls.push({ domain, service, data }); return Promise.resolve(); };
-      c._priorityDraft.order = ['wp', 'openwb']; c._lastRenderKey = null; c._render(); }""")
-    settle(page)
+    }""")
+    prio_drag(page, "wp", "openwb")
     t.check(marked() == 2 and not applyOff(), "a new order marks both rows", f"{marked()} marked")
     page.locator(in_card("[data-priority-apply]")).click(); page.wait_for_timeout(100)
     t.check(marked() == 0 and applyOff(), "applied: nothing marked", f"{marked()} marked")
     page.wait_for_timeout(700); settle(page)
     t.check(marked() == 2 and not applyOff() and not errors, "without an answer from HA both rows are marked again", f"{marked()} marked {'; '.join(errors)[:120]}")
+    page.locator(in_card("[data-priority-reset]")).click(); settle(page)
+    t.check(order() == ["openwb", "wp"] and marked() == 0 and applyOff(), "reset goes back to the order in HA", f"{order()} {marked()} marked")
+    done(page)
+
+    # Only a drag makes a draft (review of 0.10.6): the list used to keep the
+    # order of its first render and offered to write it.
+    t.group("priority - the list follows HA until a row is dragged")
+    O, W = "number.evcc_openwb_priority", "number.evcc_wp_priority"
+    shown = lambda: page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.priority-row')].map(r => r.dataset.lp + ' ' + r.querySelector('.priority-target').textContent.trim())")
+    resetOff = lambda: page.locator(in_card("[data-priority-reset]")).is_disabled()
+    writes = lambda: [c for c in svc(page) if c["domain"] == "number"]
+    push = lambda sets: (push_states(page, sets), settle(page))
+    def state(want, apply_off, name):
+        t.check(shown() == want and applyOff() == apply_off, name, f"{shown()} apply {'off' if applyOff() else 'on'}")
+
+    page = new_page(browser, 480, 700)
+    errors = open_card(page, port, mode="priority", set={O: "unavailable", W: "unavailable"})
+    state(["openwb –", "wp –"], True, "without values the rows read a dash and nothing can be applied")
+    prio_drag(page, "wp", "openwb")
+    t.check(order() == ["openwb", "wp"] and page.evaluate("!window.__card._isDragging && !window.__card._priorityDraft"), "nor dragged", str(order()))
+    push({W: "1"})
+    state(["openwb –", "wp 1"], True, "one value of two is not enough, the rows stay")
+    push({O: "0"})
+    state(["wp 1", "openwb 0"], True, "all values there: the order of HA, nothing to apply")
+    push({O: "5", W: "3"})
+    state(["openwb 5", "wp 3"], True, "values with gaps show as they are")
+    push({O: "0", W: "0"})
+    state(["openwb 0", "wp 0"], True, "equal values are no change")
+
+    prio_drag(page, "wp", "wp")
+    t.check(page.evaluate("!window.__card._priorityDraft") and applyOff(), "a row dropped where it was makes no draft", str(shown()))
+    prio_drag(page, "wp", "openwb", cancel=True)
+    state(["openwb 0", "wp 0"], True, "a drag the browser cancels leaves the list as it was")
+    t.check(page.evaluate("!window.__card._isDragging && !window.__card._priorityDragging") and page.locator(in_card(".priority-placeholder, .priority-dragging")).count() == 0, "and the card is free again")
+
+    prio_drag(page, "wp", "openwb")
+    state(["wp 1(0)", "openwb 0"], False, "a drag makes the draft")
+    prio_drag(page, "openwb", "wp", cancel=True)
+    state(["wp 1(0)", "openwb 0"], False, "a cancelled second drag keeps it")
+    push({O: "4"})
+    state(["wp 1(0)", "openwb 0(4)"], False, "a change in evcc shows against the draft")
+    push({O: "unavailable"})
+    state(["wp 1(0)", "openwb –"], True, "a value HA loses locks the draft")
+    t.check(not resetOff(), "which can still be reset")
+    page.evaluate("() => { const c = window.__card; return c._priorityApply(c._currentVisible()); }")
+    t.check(writes() == [], "and nothing is written meanwhile", json.dumps(writes()))
+    push({O: "4"})
+    state(["wp 1(0)", "openwb 0(4)"], False, "with the value back the draft is there again")
+    push({O: "0", W: "1"})
+    t.check(page.evaluate("!window.__card._priorityDraft") and applyOff() and order() == ["wp", "openwb"], "evcc reaches the draft on its own: it is done", str(shown()))
+
+    # Applied, but only one of the two values arrives.
+    push({O: "1", W: "0"}); prio_drag(page, "wp", "openwb")
+    page.evaluate("""() => { const c = window.__card; c._expectMs = 1500;
+      c._hass.callService = (domain, service, data) => { window.__hass.serviceCalls.push({ domain, service, data }); return Promise.resolve(); }; }""")
+    page.locator(in_card("[data-priority-apply]")).click()
+    push({W: "1"})
+    t.check(page.evaluate("!!window.__card._priorityDraft") and applyOff(), "one value confirmed: the draft waits for the other", str(shown()))
+    page.wait_for_timeout(1700); settle(page)
+    state(["wp 1", "openwb 0(1)"], False, "the other never arrives: only that row is marked")
+
+    # Applied again, now HA answers with both, a while after the call.
+    page.locator(in_card("[data-priority-apply]")).click(); page.wait_for_timeout(100)
+    t.check(page.evaluate("!!window.__card._priorityDraft") and applyOff(), "applied again: the draft waits for HA", str(shown()))
+    push({O: "0"})
+    t.check(page.evaluate("!window.__card._priorityDraft") and applyOff(), "HA has every value: the draft is done", str(shown()))
+    push({O: "2"})
+    state(["openwb 2", "wp 1"], True, "from then on the list follows evcc")
+
+    # The same loadpoints under other entity ids are not the ones dragged.
+    prio_drag(page, "wp", "openwb")
+    page.evaluate("() => { window.__card._priorityDraft.signature = 'openwb=number.demo_openwb_priority|wp=number.demo_wp_priority'; window.__card._lastRenderKey = null; window.__card._render(); }")
+    t.check(page.evaluate("!window.__card._priorityDraft") and applyOff(), "a draft of another instance is dropped", str(shown()))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
     done(page)
 
 

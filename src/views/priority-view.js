@@ -16,19 +16,17 @@ export const priorityView = {
       const max  = pid ? (attr(this._hass, pid, "max") ?? Infinity) : Infinity;
       const min  = pid ? (attr(this._hass, pid, "min") ?? 0) : 0;
       const title = this._loadpointTitle(lp, ents);
-      return { lp, title, priorityEnt: pid, currentValue: cur, hasState: !isNaN(raw), max, min };
+      return { lp, title, priorityEnt: pid, currentValue: cur, missing: !!pid && isNaN(raw), max, min };
     });
 
-    const signature = [...lpKeys].sort().join("|");
-    if (!this._priorityDraft || this._priorityDraft.signature !== signature) {
-      const sorted = items.slice().sort((a, b) =>
-        b.currentValue - a.currentValue || a.title.localeCompare(b.title));
-      this._priorityDraft = { signature, order: sorted.map(i => i.lp) };
-    }
-
-    const order = this._priorityDraft.order;
-    const N = order.length;
+    // The entity ids belong to it: another ha-evcc instance may name its
+    // loadpoints the same.
+    const signature = items.map(i => `${i.lp}=${i.priorityEnt ?? ""}`).sort().join("|");
+    const N = items.length;
     const byLp = Object.fromEntries(items.map(i => [i.lp, i]));
+    // Without every value there is no order to compare with: nothing can be
+    // dragged or applied until HA has them all.
+    const locked = items.some(i => i.missing);
 
     const targetFor = (idx, it) => {
       if (!it.priorityEnt) return null;
@@ -36,19 +34,43 @@ export const priorityView = {
       return Math.min(it.max, Math.max(it.min, raw));
     };
 
-    // A value just applied reads as current until HA answers: the write is
-    // noted (_expect in actions.js) and the render sees the noted value. It
-    // ends when HA reports something, the call fails or the note expires, so a
-    // value evcc did not take shows as changed again.
+    // The draft is the order the user dragged, nothing else makes one: without
+    // it the list follows HA. It goes when the loadpoints change and once HA
+    // reports every value it asks for. A value just applied reads as current
+    // before that, the write is noted (_expect in actions.js); the draft stays
+    // until the note is gone, so a value evcc did not take shows as changed
+    // again and can be applied once more.
+    // (A note stands while HA reports `from`: where that is the value asked
+    // for, HA has it already.)
+    const waits = (pid, target) => {
+      const note = this._expected[pid];
+      return !!note && parseFloat(note.from) !== target;
+    };
+    let draft = this._priorityDraft;
+    if (draft && (draft.signature !== signature || (!locked && draft.order.every((lp, idx) => {
+      const it = byLp[lp];
+      const target = targetFor(idx, it);
+      return !it.priorityEnt || (target === it.currentValue && !waits(it.priorityEnt, target));
+    })))) draft = this._priorityDraft = null;
+
+    // While values are missing the rows stay where they were.
+    const shown = this._priorityShown;
+    const order = draft ? draft.order
+      : locked && shown?.signature === signature ? shown.order
+      : items.slice().sort((a, b) =>
+          b.currentValue - a.currentValue || a.title.localeCompare(b.title)).map(i => i.lp);
+    this._priorityShown = { signature, order };
+
     let dirty = false;
     const rowsHtml = order.map((lp, idx) => {
       const it = byLp[lp];
-      const target = targetFor(idx, it);
+      const target = draft ? targetFor(idx, it) : it.currentValue;
       const noEnt = !it.priorityEnt;
-      const changed = !noEnt && target !== it.currentValue;
+      const changed = !noEnt && !it.missing && target !== it.currentValue;
       if (changed) dirty = true;
       const targetDisplay = noEnt
         ? `<span class="priority-no-ent">${this._t("priorityNoEntity")}</span>`
+        : it.missing ? "–"
         : `${target}${changed ? `<span class="priority-was">(${it.currentValue})</span>` : ""}`;
       return `
         <div class="priority-row${noEnt ? " no-entity" : ""}" data-lp="${escAttr(lp)}">
@@ -68,12 +90,12 @@ export const priorityView = {
           <span class="lp-name">${escHtml(this._config.title || this._t("priority"))}</span>
         </div>
         <div class="priority-hint">${this._t("priorityHint")}</div>
-        <div class="priority-list">${rowsHtml}</div>
+        <div class="priority-list${locked ? " locked" : ""}">${rowsHtml}</div>
         ${singleNote}
         <div class="priority-actions">
-          <button class="priority-btn reset" ${dirty ? "" : "disabled"}
+          <button class="priority-btn reset" ${dirty || (draft && locked) ? "" : "disabled"}
                   data-priority-reset>${this._t("priorityReset")}</button>
-          <button class="priority-btn apply" ${dirty ? "" : "disabled"}
+          <button class="priority-btn apply" ${dirty && !locked ? "" : "disabled"}
                   data-priority-apply>${this._t("priorityApply")}</button>
         </div>
       </div>`;
@@ -84,16 +106,18 @@ export const priorityView = {
     const order = this._priorityDraft.order;
     const N = order.length;
     const changes = [];
+    let missing = false;
     order.forEach((lp, idx) => {
       const pid = visible[lp]?.priority;
       if (!pid) return;
       const raw = parseFloat(stateVal(this._hass, pid));
+      if (isNaN(raw)) missing = true;
       const max = attr(this._hass, pid, "max") ?? Infinity;
       const min = attr(this._hass, pid, "min") ?? 0;
       const target = Math.min(max, Math.max(min, N - 1 - idx));
-      if (isNaN(raw) || raw !== target) changes.push({ pid, target });
+      if (raw !== target) changes.push({ pid, target });
     });
-    if (!changes.length) return;
+    if (missing || !changes.length) return;
     // The writes note their values first, so this render already shows them.
     const calls = changes.map(c => this._setNumberValue(c.pid, c.target));
     this._lastRenderKey = null;
@@ -114,10 +138,11 @@ export const priorityView = {
       handle.addEventListener("pointerdown",        (e) => this._priorityDragStart(e, list, row, handle));
       handle.addEventListener("pointermove",        (e) => this._priorityDragMove(e));
       handle.addEventListener("pointerup",          (e) => this._priorityDragEnd(e));
-      handle.addEventListener("pointercancel",      (e) => this._priorityDragEnd(e));
+      handle.addEventListener("pointercancel",      (e) => this._priorityDragEnd(e, true));
       // Fallback: if the handle loses capture for any other reason (e.g. the
-      // element is detached), still leave the drag state cleanly.
-      handle.addEventListener("lostpointercapture", (e) => this._priorityDragEnd(e));
+      // element is detached), still leave the drag state cleanly. Nobody
+      // dropped the row then, so it goes back like after a pointercancel.
+      handle.addEventListener("lostpointercapture", (e) => this._priorityDragEnd(e, true));
     });
 
     const applyBtn = this._fresh("[data-priority-apply]", root)[0];
@@ -146,7 +171,7 @@ export const priorityView = {
   // index is derived from the centre of the dragged row against those frozen
   // slots; nothing is measured live, so there is no feedback loop.
   _priorityDragStart(e, list, row, handle) {
-    if (this._priorityDragging) return;
+    if (this._priorityDragging || list.classList.contains("locked")) return;
     if (!e.isPrimary || (e.pointerType === "mouse" && e.button !== 0)) return;
     e.preventDefault();
 
@@ -173,7 +198,7 @@ export const priorityView = {
     this._isDragging    = true;
     this._pendingRender = false;
     this._priorityDragging = {
-      list, row, placeholder, handle, pointerId: e.pointerId,
+      list, row, placeholder, handle, next: row.nextSibling, pointerId: e.pointerId,
       startY: e.clientY, slots, idx, baseTop, rowH, minDy, maxDy,
     };
     try { handle.setPointerCapture(e.pointerId); } catch (_) {}
@@ -199,21 +224,24 @@ export const priorityView = {
     d.list.insertBefore(d.placeholder, others[idx] || null);
   },
 
-  _priorityDragEnd(e) {
+  _priorityDragEnd(e, cancelled = false) {
     const d = this._priorityDragging;
     if (!d || (e && e.pointerId !== d.pointerId)) return;
     this._priorityDragging = null;
     try { d.handle.releasePointerCapture(d.pointerId); } catch (_) {}
 
-    if (d.placeholder.parentNode) d.placeholder.parentNode.insertBefore(d.row, d.placeholder);
+    if (cancelled) d.list.insertBefore(d.row, d.next);
+    else if (d.placeholder.parentNode) d.placeholder.parentNode.insertBefore(d.row, d.placeholder);
     d.placeholder.remove();
     d.row.classList.remove("priority-dragging");
     d.row.style.transform = "";
     d.row.style.top       = "";
 
-    if (this._priorityDraft) {
-      this._priorityDraft.order =
-        [...d.list.querySelectorAll(".priority-row")].map(r => r.dataset.lp);
+    // A row dropped where it was picked up is no change and makes no draft.
+    const order = [...d.list.querySelectorAll(".priority-row")].map(r => r.dataset.lp);
+    const shown = this._priorityShown;
+    if (!cancelled && shown && order.join("|") !== shown.order.join("|")) {
+      this._priorityDraft = { signature: shown.signature, order };
     }
 
     this._isDragging    = false;
@@ -265,7 +293,8 @@ export const priorityCss = `
         user-select: none;
       }
       .priority-handle:active { cursor: grabbing; }
-      .priority-row.no-entity .priority-handle { cursor: not-allowed; }
+      .priority-row.no-entity .priority-handle,
+      .priority-list.locked .priority-handle { cursor: not-allowed; }
       .priority-row.priority-dragging {
         /* Out of the flow; left/right stretch it to the list width regardless
            of box-sizing, so no inline width is needed. */
