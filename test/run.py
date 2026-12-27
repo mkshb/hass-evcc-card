@@ -1361,6 +1361,79 @@ def stats_period(browser, port, t):
     done(page)
 
 
+def stats_refresh(browser, port, t):
+    """The stats mode on a page that stays open (review of 0.10.6): it fetches
+    what is past its TTL although no state it reads moves, and shows the newest
+    month until the user pages."""
+    CALLS = "(t) => window.__hass.wsCalls.filter(m => m.type === t).length"
+    SESS, HIST = "evcc_intg/sessions", "evcc_intg/energy_history"
+    fast   = lambda page: page.evaluate("""() => { const c = window.__card; clearTimeout(c._statsRefreshTimer); c._statsRefreshTimer = null;
+        c._statsRefreshMs = 100; c._statsScheduleRefresh(); }""")
+    expire = lambda page: page.evaluate("() => { for (const v of Object.values(window.__card._wsCache)) v.ts -= 6 * 60e3; }")
+    label  = lambda page: page.locator(in_card(".stats-step-label")).inner_text().strip()
+    step   = lambda page, d: (page.locator(in_card(f'[data-stats-step="{d}"]')).click(), page.wait_for_timeout(50))
+    # One more session, `created` then, in the list the card holds.
+    def session(page, created):
+        page.evaluate("""(created) => { const c = window.__card, e = c._wsCache["sessions::"];
+            e.result = { data: { ...e.result.data, sessions: [...e.result.data.sessions, { ...e.result.data.sessions[0], created, finished: created }] } };
+            e.ts = Date.now(); c._render(); }""", created)
+        page.wait_for_timeout(50)
+
+    for name, typ, eh in (("charging", SESS, False), ("heating", HIST, True)):
+        t.group(f"stats_refresh - {name}")
+        page = new_page(browser, 480, 1400)
+        errors = open_card(page, port, mode="stats", energy_history=eh)
+        if eh: page.locator(in_card('[data-stats-kind="heating"]')).click(); settle(page)
+        n = page.evaluate(CALLS, typ)
+        fast(page); page.wait_for_timeout(500)
+        t.check(page.evaluate(CALLS, typ) == n, "data within its TTL: rendering asks for nothing", f"{page.evaluate(CALLS, typ)} vs {n}")
+        page.locator(in_card(".evcc-bar")).first.hover(); page.wait_for_timeout(50)
+        tip = lambda: page.evaluate("(() => { const e = window.__card.shadowRoot.querySelector('.evcc-chart-tooltip'); return e.hidden ? null : e.textContent; })()")
+        shown = tip()
+        expire(page); page.wait_for_timeout(900)
+        want = n + (2 if eh else 1)
+        t.check(page.evaluate(CALLS, typ) == want, "past its TTL it is fetched once, without a state that moved", f"{page.evaluate(CALLS, typ)} vs {want}")
+        t.check(shown and tip() == shown and not errors, "the tooltip stays open meanwhile", f"{shown!r} {tip()!r} {'; '.join(errors)[:120]}")
+        done(page)
+
+    t.group("stats_refresh - when nothing is asked for")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, mode="stats")
+    n = page.evaluate(CALLS, SESS)
+    page.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hid })")
+    page.evaluate("window.__hid = true"); fast(page); expire(page); page.wait_for_timeout(400)
+    t.check(page.evaluate(CALLS, SESS) == n, "a hidden page asks for nothing")
+    page.evaluate("() => { window.__card._hass = { ...window.__card._hass, connected: false }; window.__hid = false; }"); page.wait_for_timeout(400)
+    t.check(page.evaluate(CALLS, SESS) == n, "nor does one without a connection to HA")
+    page.evaluate("() => { window.__card._hass = { ...window.__card._hass, connected: true }; }"); page.wait_for_timeout(400)
+    t.check(page.evaluate(CALLS, SESS) == n + 1, "connected and visible again it does", f"{page.evaluate(CALLS, SESS)} vs {n + 1}")
+    page.evaluate("() => { const c = window.__card; window.__par = c.parentNode; c.remove(); }"); expire(page); page.wait_for_timeout(300)
+    t.check(page.evaluate("!window.__card._statsRefreshTimer") and page.evaluate(CALLS, SESS) == n + 1, "a detached card has no timer")
+    page.evaluate("window.__par.append(window.__card)"); page.wait_for_timeout(400)
+    t.check(page.evaluate(CALLS, SESS) == n + 2, "mounted again it goes on", f"{page.evaluate(CALLS, SESS)} vs {n + 2}")
+    page.evaluate("window.__card.setConfig({ mode: 'priority' })"); page.wait_for_timeout(300)
+    t.check(page.evaluate("!window.__card._statsRefreshTimer") and not errors, "another mode ends it", "; ".join(errors)[:200])
+    done(page)
+
+    t.group("stats_refresh - the newest month and year")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, mode="stats", lang="en")
+    t.check(label(page) == "September 2026", "the card opens on the month of the last session", label(page))
+    session(page, "2026-10-02T10:00:00+02:00")
+    t.check(label(page) == "October 2026", "a session in the next month: the view moves on", label(page))
+    step(page, "prev"); session(page, "2026-11-02T10:00:00+01:00")
+    t.check(label(page) == "September 2026", "a month the user paged to stays", label(page))
+    step(page, "next"); a = label(page); step(page, "next"); b = label(page)
+    session(page, "2027-01-02T10:00:00+01:00")
+    t.check([a, b, label(page)] == ["October 2026", "November 2026", "January 2027"], "paged back to the newest month it follows again, over the turn of the year", str([a, b, label(page)]))
+    page.locator(in_card('[data-scope="year"]')).click(); page.wait_for_timeout(50)
+    y = [label(page)]
+    session(page, "2028-01-02T10:00:00+01:00"); y.append(label(page))
+    step(page, "prev"); session(page, "2029-01-02T10:00:00+01:00"); y.append(label(page))
+    t.check(y == ["2027", "2028", "2027"] and not errors, "the year does the same", str(y))
+    done(page)
+
+
 def stats_heating(browser, port, t):
     """The heating view of the stats mode (#224): with ha-evcc's energy_history
     the heating loadpoints are read from evcc's energy history and leave the
@@ -7167,7 +7240,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

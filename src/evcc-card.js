@@ -133,6 +133,7 @@ export class EvccCard extends HTMLElement {
     // we already hold; the setter renders only when something changed.
     if (this._hass) this.hass = this._hass;
     this._scheduleCapsRetry();
+    this._statsScheduleRefresh();
   }
 
   disconnectedCallback() {
@@ -146,6 +147,7 @@ export class EvccCard extends HTMLElement {
     if (this._renderTimer)   { clearTimeout(this._renderTimer);   this._renderTimer   = null; }
     if (this._wsRenderTimer) { clearTimeout(this._wsRenderTimer); this._wsRenderTimer = null; }
     if (this._capsRetryTimer) { clearTimeout(this._capsRetryTimer); this._capsRetryTimer = null; }
+    if (this._statsRefreshTimer) { clearTimeout(this._statsRefreshTimer); this._statsRefreshTimer = null; }
     // The re-mount sets the same hass object again; without a snapshot the
     // setter compares the key instead of the state identities, so the render
     // cancelled here is picked up and an unchanged card renders nothing.

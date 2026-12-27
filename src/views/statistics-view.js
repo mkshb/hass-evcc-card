@@ -7,6 +7,10 @@ import { escHtml } from "../utils/html.js";
 
 // The bars of the heating devices, one color each, in the order ha-evcc lists them.
 const HEAT_COLORS = ["var(--primary-color)", "var(--warning-color, #ff9800)", "var(--info-color, #039be5)", "var(--error-color, #db4437)"];
+
+// How often the stats mode looks whether its data is due (_statsScheduleRefresh).
+const REFRESH = 60 * 1000;
+
 export const statisticsView = {
   // ---- Sessions-based statistics (ha-evcc evcc_intg/sessions) -------------
   // The raw session list lets the card compute every period + KPI itself, so
@@ -48,17 +52,18 @@ export const statisticsView = {
          : scope.kind === "year"  ? `y${scope.year}` : "total";
   },
 
-  // Active scope for the stats block, from the scope tab + stepper selection
-  // (lazily defaulting to the most recent month/year present in the data).
+  // Active scope for the stats block, from the scope tab + stepper selection.
+  // Until the user pages it is the most recent month/year present in the data
+  // and moves on with it; `_statsRef` is that period, for the stepper.
   // `range` is the { min, max } of the data on screen, sessions or heating.
   _statsScopeObj(range) {
     const tab = this._statsScope ?? "month";
     if (tab === "total") return { kind: "total" };
     const ref = range?.max ?? new Date();
-    if (this._statsYearSel  == null) this._statsYearSel  = ref.getFullYear();
-    if (this._statsMonthSel == null) this._statsMonthSel = ref.getMonth();   // 0-based month index
-    if (tab === "year") return { kind: "year", year: this._statsYearSel };
-    return { kind: "month", year: this._statsYearSel, month: this._statsMonthSel };
+    this._statsRef = { year: ref.getFullYear(), month: ref.getMonth() };   // 0-based month index
+    const year = this._statsYearSel ?? this._statsRef.year;
+    if (tab === "year") return { kind: "year", year };
+    return { kind: "month", year, month: this._statsMonthSel ?? this._statsRef.month };
   },
 
   // Footer scope (compact, no stepper): current month / current year / all.
@@ -737,10 +742,25 @@ export const statisticsView = {
     return this._renderStatsFooterSessions(this._statsSessions(res.data.sessions));
   },
 
+  // The stats mode reads next to nothing from HA's states, so no update
+  // renders it, and only a render fetches what is past its TTL. While the card
+  // is on screen it renders every minute instead; connectedCallback picks that
+  // up again after a detach. Nothing is asked for on a hidden page or without
+  // a connection: a failed answer would replace the data on screen.
+  _statsScheduleRefresh() {
+    if (this._statsRefreshTimer || !this.isConnected || this._config.mode !== "stats") return;
+    this._statsRefreshTimer = setTimeout(() => {
+      this._statsRefreshTimer = null;
+      this._statsScheduleRefresh();
+      if (this._statsRefreshTimer && !document.hidden && this._hass?.connected !== false) this._render();
+    }, this._statsRefreshMs ?? REFRESH);
+  },
+
   // The stats mode, computed from the raw session list. While the capabilities
   // or the first sessions request are on their way it shows the header and a
   // placeholder, without the API or on an error the header and a note.
   _renderStatsBlock() {
+    this._statsScheduleRefresh();
     if (this._statsKindCur() === "heating") return this._renderStatsBlockHeating();
     const res = this._hasCmd("sessions") ? this._wsSessions() : null;
     if (res?.data && Array.isArray(res.data.sessions)) {
@@ -778,14 +798,19 @@ export const statisticsView = {
     this._fresh("button[data-stats-step]").forEach(btn => {
       btn.addEventListener("click", () => {
         const dir = btn.dataset.statsStep === "next" ? 1 : -1;
-        const now = new Date();
-        const year = this._statsYearSel ?? now.getFullYear();
-        if (this._statsScope === "year") {
+        const ref  = this._statsRef;
+        const year = this._statsYearSel ?? ref.year;
+        const byYear = this._statsScope === "year";
+        if (byYear) {
           this._statsYearSel = year + dir;
         } else {
-          const m = (this._statsMonthSel ?? now.getMonth()) + dir;
+          const m = (this._statsMonthSel ?? ref.month) + dir;
           this._statsYearSel  = year + Math.floor(m / 12);
           this._statsMonthSel = (m + 12) % 12;
+        }
+        // Back on the most recent period, the view follows the data again.
+        if (this._statsYearSel === ref.year && (byYear || this._statsMonthSel === ref.month)) {
+          this._statsYearSel = this._statsMonthSel = null;
         }
         this._render();
       });
