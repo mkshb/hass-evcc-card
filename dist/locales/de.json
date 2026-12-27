@@ -354,6 +354,7 @@
   "planPreviewCost": "Geschätzte Kosten",
   "planPreviewCo2": "CO₂-Emission ⌀",
   "planPreviewNoCharge": "Kein Laden nötig für dieses Ziel.",
+  "planPreviewWaiting": "Für diesen Zeitraum liegen noch keine Tarifdaten vor. evcc plant, sobald sie bekannt sind.",
   "phaseAuto": "Auto",
   "editorElementStatsFooter": "Statistik-Footer",
   "editorNoLoadpointsFound": "Keine Ladepunkte gefunden",

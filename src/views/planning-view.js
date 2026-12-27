@@ -438,8 +438,9 @@ export const planningView = {
     // Never refetches on its own → an idle plan card makes zero backend calls.
     // While an input change waits for its debounced fetch (_requestPlanPreview),
     // nothing is primed: that fetch asks for the value the input ends on.
-    const res = this._wsPlanPreviewCached({ loadpoint: lpIdx, kind: target.kind, value: target.value, timestamp: ts,
-                                            settings: this._planSettingsKey(lpName) }, !this._planPreviewDebounce[lpName]);
+    const opts = { loadpoint: lpIdx, kind: target.kind, value: target.value, timestamp: ts, settings: this._planSettingsKey(lpName) };
+    const settled = !this._planPreviewDebounce[lpName];
+    const res = this._wsPlanPreviewCached(opts, settled);
     if (!res) {
       return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div></div>`;
     }
@@ -447,8 +448,18 @@ export const planningView = {
       return `<div class="plan-preview"><div class="plan-preview-error">${this._t("planPreviewError")}</div></div>`;
     }
     const preview = res.data;
-    if (!preview || !Array.isArray(preview.plan) || preview.plan.length === 0) {
-      return `<div class="plan-preview"><div class="plan-preview-info">${this._t("planPreviewNoCharge")}</div></div>`;
+    // Without a plan the duration says why, as in evcc's own UI: 0 is a target
+    // already reached, more is a plan evcc puts off because the target lies
+    // beyond the known prices (#226). ha-evcc answers without a duration when
+    // it could not ask evcc.
+    if (!Array.isArray(preview?.plan) || preview.plan.length === 0) {
+      if (preview?.duration > 0) {
+        if (settled) this._refreshWaitingPreview(lpName, opts, preview, d.getTime());
+        return `<div class="plan-preview">${this._renderPlanPreviewSummary(preview)}<div class="plan-preview-info">${this._t("planPreviewWaiting")}</div></div>`;
+      }
+      return preview?.duration === 0
+        ? `<div class="plan-preview"><div class="plan-preview-info">${this._t("planPreviewNoCharge")}</div></div>`
+        : `<div class="plan-preview"><div class="plan-preview-error">${this._t("planPreviewError")}</div></div>`;
     }
 
     // Fetch matching forecast for background bars.
@@ -796,15 +807,22 @@ export const planningView = {
     });
 
     this._fresh("input.plan-soc-range").forEach(input => {
+      // The target before the drag, for a touch that turns out to be scrolling:
+      // { state, key, value, dirty, error, moved }, held only while it lasts.
+      let before = null;
       input.addEventListener("pointerdown", () => {
         this._isDragging    = true;
         this._pendingRender = false;
+        const state = this._planState[input.dataset.lp];
+        const key   = input.dataset.kind === "energy" ? "energy" : "soc";
+        before = state ? { state, key, value: state[key], dirty: state.dirty, error: state.error, moved: null } : null;
       });
       input.addEventListener("input", () => {
         const lpName = input.dataset.lp;
         const energy = input.dataset.kind === "energy";
         const val    = parseInt(input.value, 10);
         if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true, error: null });
+        if (before) before.moved = val;
         const span = input.nextElementSibling;
         if (span) span.textContent = `${val} ${energy ? "kWh" : "%"}`;
       });
@@ -814,12 +832,23 @@ export const planningView = {
       // before (morph.js leaves a control alone while its markup stays). The
       // preview is asked for first, so the render primes none of its own.
       const settled = (preview) => {
+        before = null;
         this._isDragging = false;
         if (preview) this._requestPlanPreview(input.dataset.lp);
         this._pendingRender = false;
         this._lastRenderKey = null; this._render();
       };
       input.addEventListener("pointerup", () => settled(true));
+      // Scrolling, not a choice: the target goes back, unless a plan saved or
+      // deleted elsewhere has set it anew meanwhile (_onPlanReset).
+      input.addEventListener("pointercancel", () => {
+        const b = before;
+        before = null;
+        if (b?.moved != null && this._planState[input.dataset.lp] === b.state && b.state.dirty && b.state[b.key] === b.moved) {
+          Object.assign(b.state, { [b.key]: b.value, dirty: b.dirty, error: b.error });
+        }
+        this._sliderCancelled(input);
+      });
       input.addEventListener("blur", () => { if (this._isDragging) settled(false); });
       // Keyboard changes update the state via "input" but never asked for a preview.
       input.addEventListener("keyup", (e) => {

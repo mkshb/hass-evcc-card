@@ -71,8 +71,10 @@ export const siteView = {
     // matching row below stays hidden.
     const gridKwh    = kwh(site.grid_energy);
     const exportKwh  = kwh(site.grid_return_energy);
-    const battCKwh   = kwh(site.battery_energy);
-    const battDKwh   = kwh(site.battery_return_energy);
+    // evcc counts a battery from the house's side: what it gives is its energy,
+    // what it takes in its return energy (core/site.go).
+    const battCKwh   = kwh(site.battery_return_energy);
+    const battDKwh   = kwh(site.battery_energy);
 
     const hasBatt   = site.battery_power && (battDischPow > 0.05 || battChargePow > 0.05);
     const hasGrid   = bezugPow > 0.05 || feedinPow > 0.05;
@@ -310,8 +312,8 @@ export const siteView = {
       energyRow(MDI.solar,   this._t("generation"),    pvKwh,     site.pv_energy ?? pvEnergyIds[0]),
       energyRow(MDI.tower,   this._t("gridImport"),    gridKwh,   site.grid_energy),
       energyRow(MDI.tower,   this._t("gridExport"),    exportKwh, site.grid_return_energy),
-      energyRow(MDI.battery, this._t("battCharge"),    battCKwh,  site.battery_energy),
-      energyRow(MDI.battery, this._t("battDischarge"), battDKwh,  site.battery_return_energy),
+      energyRow(MDI.battery, this._t("battCharge"),    battCKwh,  site.battery_return_energy),
+      energyRow(MDI.battery, this._t("battDischarge"), battDKwh,  site.battery_energy),
     ].join("");
     const energySection = energyRows ? `
           <div class="site-section-gap"></div>

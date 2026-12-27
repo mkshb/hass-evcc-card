@@ -484,6 +484,7 @@ mode: forecast
 PV surplus priority management: reorder all loadpoints by drag-and-drop to set which one is preferred when distributing PV excess. Higher position = higher priority.
 
 - One row per discovered loadpoint, sorted by current priority (highest at top)
+- The list follows evcc until you drag a row. While Home Assistant has no value for one of the priorities, that row shows a dash and nothing can be dragged or applied
 - Drag the ⋮⋮ handle to reorder; the rendered target value updates live
 - Rows with a target that differs from the current entity state are highlighted in amber and show the old value as `(N)` next to the target
 - **Apply** writes the new priorities via `number.set_value` for every loadpoint whose value would change. Values are assigned contiguously: top = `N-1`, bottom = `0`

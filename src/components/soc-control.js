@@ -464,6 +464,18 @@ export const socControl = {
     }
   },
 
+  // The browser took a touch on a slider for scrolling and ends it with
+  // pointercancel instead of pointerup, after it may have moved the thumb.
+  // Nothing is written: the render puts the slider back on the state, so the
+  // control forgets what it was rendered with (morph.js).
+  _sliderCancelled(input) {
+    this._isDragging    = false;
+    this._pendingRender = false;
+    delete input.__evccRendered;
+    this._lastRenderKey = null;
+    this._render();
+  },
+
   _boostCommit(input) {
     this._isDragging = false;
     const val      = parseInt(input.value, 10);
@@ -524,6 +536,7 @@ export const socControl = {
         display.textContent = val === 100 ? this._t("toggleOff") : val === 0 ? `0 % (${this._t("fullDischarge")})` : `${val} %`;
       });
       input.addEventListener("pointerup",  () => this._boostCommit(input));
+      input.addEventListener("pointercancel", () => this._sliderCancelled(input));
       input.addEventListener("blur",       () => this._boostCommit(input));
     });
 
@@ -569,6 +582,7 @@ export const socControl = {
         this._sliderWrite(entityId, domain, domain === "select" ? this._sliderValueFor(input) : parseFloat(input.value));
         if (this._pendingRender) { this._pendingRender = false; this._render(); }
       });
+      input.addEventListener("pointercancel", () => this._sliderCancelled(input));
       input.addEventListener("blur", () => {
         if (this._isDragging) {
           this._isDragging = false;

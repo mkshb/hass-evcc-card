@@ -308,6 +308,29 @@ def render_smoke(browser, port, t):
     t.check(len(rows) == 1 and rows[0].endswith(" kWh") and rows[0] != "0,0 kWh" and rows[0] != "0.0 kWh", "a counter with a value shows it in kWh", str(rows))
     done(page)
 
+    # evcc's battery_energy is what the battery gave, battery_return_energy what
+    # it took in. ha-evcc creates both disabled, so the test enables them.
+    page = new_page(browser, 480, 1800)
+    errors = open_card(page, port, config={"mode": "site"})
+    page.evaluate("""() => { const h = window.__hass, states = { ...h.states }, entities = { ...h.entities };
+      for (const [id, state] of [["sensor.evcc_battery_energy", "900"], ["sensor.evcc_battery_return_energy", "1000"]]) {
+        states[id] = { entity_id: id, state, attributes: { unit_of_measurement: "kWh" } };
+        entities[id] = { entity_id: id, platform: "evcc_intg" };
+      }
+      h.states = states; h.entities = entities; window.__card.hass = { ...h }; }""")
+    settle(page)
+    rows = page.evaluate("""() => { const card = window.__card, out = [];
+      card.addEventListener("hass-more-info", e => { e.stopPropagation(); out.at(-1).push(e.detail.entityId); });
+      for (const r of card.shadowRoot.querySelectorAll('.site-row[data-more-info^="sensor.evcc_battery_"][data-more-info$="_energy"]')) {
+        out.push([r.querySelector(".site-row-name").textContent.trim(), r.querySelector(".site-row-pw").textContent.trim()]);
+        r.click();
+      }
+      return out; }""")
+    t.check(not errors and rows == [["Batterie laden", "1000 kWh", "sensor.evcc_battery_return_energy"],
+                                    ["Batterie entladen", "900 kWh", "sensor.evcc_battery_energy"]],
+            "battery totals: charged is the return energy, discharged the energy, value and click alike", f"{rows} {errors}")
+    done(page)
+
     # The range, the current and the SoC limits of a loadpoint without a
     # number: a dash for the range and the current, no marker at NaN.
     t.group("render - loadpoint values without a number")
@@ -1338,6 +1361,79 @@ def stats_period(browser, port, t):
     done(page)
 
 
+def stats_refresh(browser, port, t):
+    """The stats mode on a page that stays open (review of 0.10.6): it fetches
+    what is past its TTL although no state it reads moves, and shows the newest
+    month until the user pages."""
+    CALLS = "(t) => window.__hass.wsCalls.filter(m => m.type === t).length"
+    SESS, HIST = "evcc_intg/sessions", "evcc_intg/energy_history"
+    fast   = lambda page: page.evaluate("""() => { const c = window.__card; clearTimeout(c._statsRefreshTimer); c._statsRefreshTimer = null;
+        c._statsRefreshMs = 100; c._statsScheduleRefresh(); }""")
+    expire = lambda page: page.evaluate("() => { for (const v of Object.values(window.__card._wsCache)) v.ts -= 6 * 60e3; }")
+    label  = lambda page: page.locator(in_card(".stats-step-label")).inner_text().strip()
+    step   = lambda page, d: (page.locator(in_card(f'[data-stats-step="{d}"]')).click(), page.wait_for_timeout(50))
+    # One more session, `created` then, in the list the card holds.
+    def session(page, created):
+        page.evaluate("""(created) => { const c = window.__card, e = c._wsCache["sessions::"];
+            e.result = { data: { ...e.result.data, sessions: [...e.result.data.sessions, { ...e.result.data.sessions[0], created, finished: created }] } };
+            e.ts = Date.now(); c._render(); }""", created)
+        page.wait_for_timeout(50)
+
+    for name, typ, eh in (("charging", SESS, False), ("heating", HIST, True)):
+        t.group(f"stats_refresh - {name}")
+        page = new_page(browser, 480, 1400)
+        errors = open_card(page, port, mode="stats", energy_history=eh)
+        if eh: page.locator(in_card('[data-stats-kind="heating"]')).click(); settle(page)
+        n = page.evaluate(CALLS, typ)
+        fast(page); page.wait_for_timeout(500)
+        t.check(page.evaluate(CALLS, typ) == n, "data within its TTL: rendering asks for nothing", f"{page.evaluate(CALLS, typ)} vs {n}")
+        page.locator(in_card(".evcc-bar")).first.hover(); page.wait_for_timeout(50)
+        tip = lambda: page.evaluate("(() => { const e = window.__card.shadowRoot.querySelector('.evcc-chart-tooltip'); return e.hidden ? null : e.textContent; })()")
+        shown = tip()
+        expire(page); page.wait_for_timeout(900)
+        want = n + (2 if eh else 1)
+        t.check(page.evaluate(CALLS, typ) == want, "past its TTL it is fetched once, without a state that moved", f"{page.evaluate(CALLS, typ)} vs {want}")
+        t.check(shown and tip() == shown and not errors, "the tooltip stays open meanwhile", f"{shown!r} {tip()!r} {'; '.join(errors)[:120]}")
+        done(page)
+
+    t.group("stats_refresh - when nothing is asked for")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, mode="stats")
+    n = page.evaluate(CALLS, SESS)
+    page.evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => window.__hid })")
+    page.evaluate("window.__hid = true"); fast(page); expire(page); page.wait_for_timeout(400)
+    t.check(page.evaluate(CALLS, SESS) == n, "a hidden page asks for nothing")
+    page.evaluate("() => { window.__card._hass = { ...window.__card._hass, connected: false }; window.__hid = false; }"); page.wait_for_timeout(400)
+    t.check(page.evaluate(CALLS, SESS) == n, "nor does one without a connection to HA")
+    page.evaluate("() => { window.__card._hass = { ...window.__card._hass, connected: true }; }"); page.wait_for_timeout(400)
+    t.check(page.evaluate(CALLS, SESS) == n + 1, "connected and visible again it does", f"{page.evaluate(CALLS, SESS)} vs {n + 1}")
+    page.evaluate("() => { const c = window.__card; window.__par = c.parentNode; c.remove(); }"); expire(page); page.wait_for_timeout(300)
+    t.check(page.evaluate("!window.__card._statsRefreshTimer") and page.evaluate(CALLS, SESS) == n + 1, "a detached card has no timer")
+    page.evaluate("window.__par.append(window.__card)"); page.wait_for_timeout(400)
+    t.check(page.evaluate(CALLS, SESS) == n + 2, "mounted again it goes on", f"{page.evaluate(CALLS, SESS)} vs {n + 2}")
+    page.evaluate("window.__card.setConfig({ mode: 'priority' })"); page.wait_for_timeout(300)
+    t.check(page.evaluate("!window.__card._statsRefreshTimer") and not errors, "another mode ends it", "; ".join(errors)[:200])
+    done(page)
+
+    t.group("stats_refresh - the newest month and year")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, mode="stats", lang="en")
+    t.check(label(page) == "September 2026", "the card opens on the month of the last session", label(page))
+    session(page, "2026-10-02T10:00:00+02:00")
+    t.check(label(page) == "October 2026", "a session in the next month: the view moves on", label(page))
+    step(page, "prev"); session(page, "2026-11-02T10:00:00+01:00")
+    t.check(label(page) == "September 2026", "a month the user paged to stays", label(page))
+    step(page, "next"); a = label(page); step(page, "next"); b = label(page)
+    session(page, "2027-01-02T10:00:00+01:00")
+    t.check([a, b, label(page)] == ["October 2026", "November 2026", "January 2027"], "paged back to the newest month it follows again, over the turn of the year", str([a, b, label(page)]))
+    page.locator(in_card('[data-scope="year"]')).click(); page.wait_for_timeout(50)
+    y = [label(page)]
+    session(page, "2028-01-02T10:00:00+01:00"); y.append(label(page))
+    step(page, "prev"); session(page, "2029-01-02T10:00:00+01:00"); y.append(label(page))
+    t.check(y == ["2027", "2028", "2027"] and not errors, "the year does the same", str(y))
+    done(page)
+
+
 def stats_heating(browser, port, t):
     """The heating view of the stats mode (#224): with ha-evcc's energy_history
     the heating loadpoints are read from evcc's energy history and leave the
@@ -1983,6 +2079,61 @@ def interactions(browser, port, t):
     t.check(n2 == n1, "a render with unchanged settings fetches nothing", f"{n1} -> {n2}")
     done(page)
 
+    # evcc answers without a plan for three reasons, told apart by the duration (#226).
+    # window.__plan replaces the plan answer, window.__gapH sets how long before the target the prices end.
+    def empty_plan(answer, gap_h):
+        """The preview with the prices ending gap_h hours before the target."""
+        page = new_page(browser, 480, 1200)
+        errors = open_card(page, port, config={"mode": "plan", "loadpoints": ["openwb"]})
+        page.evaluate("""([answer, gapH]) => { const hass = window.__hass, ws = hass.callWS;
+          window.__plan = answer; window.__gapH = gapH;
+          hass.callWS = msg => ws(msg).then(r => {
+            if (msg.type === 'evcc_intg/plan_preview') { window.__target = Date.parse(msg.timestamp); return window.__plan ?? r; }
+            if (msg.type === 'evcc_intg/forecast' && msg.kind === 'grid') {
+              const end = window.__target - window.__gapH * 3600000;
+              return { ...r, rates: [{ start: new Date(end - 3600000).toISOString(), end: new Date(end).toISOString(), value: 0.3 }] };
+            }
+            return r; });
+          const c = window.__card; c._wsCache = {}; c.hass = { ...hass }; }""", [answer, gap_h])
+        page.locator(in_card("button.plan-soc-val")).click()
+        page.locator(in_card(".slider-edit-input")).fill("80"); page.locator(in_card("[data-edit-ok]")).click()
+        page.wait_for_timeout(1500); settle(page)
+        return page, errors
+    def previews(page):
+        return len([c for c in page.evaluate("window.__hass.wsCalls") if c["type"] == "evcc_intg/plan_preview"])
+    def new_prices(page, gap_h):
+        """The forecast is due again and now ends gap_h hours before the target."""
+        page.evaluate("g => { window.__gapH = g; delete window.__card._wsCache['forecast:grid']; }", gap_h)
+        push_states(page); page.wait_for_timeout(1200); settle(page)
+    loc = json.loads((ROOT / "dist/locales/de.json").read_text(encoding="utf-8"))
+    base = {"power": 11000, "smartCostType": "price", "currency": "EUR"}
+    text = lambda page: page.locator(in_card(".plan-preview")).inner_text()
+
+    page, errors = empty_plan({**base, "duration": 0, "plan": None}, 7)
+    t.check(loc["planPreviewNoCharge"] in text(page) and not errors, "no plan, duration 0: no charging needed", text(page))
+    done(page)
+    page, errors = empty_plan({"smartCostType": "price", "currency": "EUR"}, 7)
+    t.check(loc["planPreviewError"] in text(page) and not errors, "no plan, no duration: preview unavailable", text(page))
+    done(page)
+
+    page, errors = empty_plan({**base, "duration": 10800, "plan": None}, 7)
+    t.check(loc["planPreviewWaiting"] in text(page) and "3 h" in text(page) and loc["planPreviewNoCharge"] not in text(page) and not errors,
+            "no plan, duration 3 h: waits for the prices and shows the duration", text(page))
+    n0 = previews(page)
+    push_states(page); settle(page)
+    new_prices(page, 5)
+    t.check(previews(page) == n0, "prices that still end too early ask for no preview", f"{n0} -> {previews(page)}")
+    new_prices(page, 1)
+    n1 = previews(page)
+    push_states(page); settle(page); push_states(page); settle(page)
+    t.check(n1 == n0 + 1 and previews(page) == n1 and loc["planPreviewWaiting"] in text(page),
+            "prices that reach far enough ask once, also when evcc still has no plan", f"{n0} -> {n1} -> {previews(page)}")
+    page.evaluate("window.__plan = null")   # evcc plans from here on
+    new_prices(page, 0)
+    t.check(previews(page) == n1 + 1 and page.locator(in_card(".plan-preview svg rect")).count() > 0 and loc["planPreviewWaiting"] not in text(page),
+            "and the plan replaces the note once evcc has one", f"{n1} -> {previews(page)}: {text(page)[:80]}")
+    done(page)
+
     # --- hide_settings + slider_steps ---------------------------------------------------
     t.group("config - hide_settings / slider_steps")
     page = new_page(browser, 480, 1200)
@@ -2281,6 +2432,96 @@ def interactions(browser, port, t):
         return { same: before === after, sameAnim: !!a0 && after.getAnimations()[0] === a0, state: a0?.playState }; }""")
     t.check(r["same"] and r["sameAnim"] and r["state"] == "running",
             "a re-render keeps the charging bar and its running pulse animation", json.dumps(r))
+    done(page)
+
+
+def slider_touch(browser, port, t):
+    """A finger that comes down on a slider to scroll the page. The browser moves
+    the thumb, then ends the touch with pointercancel: the card must not stay
+    locked, write nothing and show the state again. Chromium gets real touches
+    (CDP), WebKit the events Chromium was seen to send."""
+    t.group("slider touch - scrolling over a slider")
+    real = t.browser == "chromium"
+    root = "window.__card.shadowRoot"
+    lp   = {"mode": "loadpoint", "loadpoint": "openwb"}
+    plan = {"mode": "plan", "loadpoint": "openwb"}
+    lim, soc = "number.evcc_openwb_limit_soc", "input.plan-soc-range"
+    boost    = "select.evcc_openwb_battery_boost_limit"
+
+    def finger(page, sel, dx, dy):
+        """One swipe on the slider, its panel unfolded, from just beside the thumb,
+        so the touch moves the value before the browser decides. Returns the
+        pointer events that ended it and whether the value moved."""
+        x, y = page.evaluate("""(sel) => { const i = %s.querySelector(sel);
+            document.body.style.height = "5000px";
+            for (let e = i; e; e = e.parentElement) if (getComputedStyle(e).display === "none") e.style.display = "block";
+            window.__ev = []; window.__moved = false; i.addEventListener("input", () => { window.__moved = true; });
+            for (const n of ["pointerup", "pointercancel"]) i.addEventListener(n, () => window.__ev.push(n));
+            const r = i.getBoundingClientRect(), f = (i.value - i.min) / (i.max - i.min);
+            return [r.x + 8 + (f - .1) * (r.width - 16), r.y + r.height / 2]; }""" % root, sel)
+        if not real:
+            page.evaluate("""([sel, up]) => { const i = %s.querySelector(sel), fire = n => i.dispatchEvent(new PointerEvent(n, { bubbles: true, pointerType: "touch" }));
+                fire("pointerdown"); i.value = Number(i.value) - 5; i.dispatchEvent(new Event("input", { bubbles: true }));
+                fire(up ? "pointerup" : "pointercancel"); }""" % root, [sel, dx != 0])
+        else:
+            cdp   = page.context.new_cdp_session(page)
+            touch = lambda kind, *pts: cdp.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": [{"x": a, "y": b} for a, b in pts]})
+            touch("touchStart", (x, y))
+            for i in range(1, 10):
+                touch("touchMove", (x + i * dx, y + i * dy)); page.wait_for_timeout(16)
+            touch("touchEnd")
+            cdp.detach()
+        settle(page)
+        return page.evaluate("[...new Set(window.__ev), window.__moved]")
+
+    shown = lambda page, sel: page.evaluate("(sel) => { const i = %s.querySelector(sel); return [i.value, i.nextElementSibling.textContent.trim()]; }" % root, sel)
+    for name, cfg, sel, sets in (("limit", lp, f'input[data-entity="{lim}"]', {}),
+                                 ("boost", lp, "input[data-boost-entity]", {boost: "80"}),
+                                 ("plan target", plan, soc, {})):
+        page = new_page(browser, 480, 1400)
+        errors = open_card(page, port, config=cfg, set=sets)
+        target = lambda: page.evaluate("(() => { const s = window.__card._planState.openwb; return s ? [s.soc, !!s.dirty] : null; })()")
+        was, plan_was = shown(page, sel), target()
+        ev = finger(page, sel, 0, -12)
+        t.check(ev[0] == "pointercancel" and len(ev) == 2 and not page.evaluate("window.__card._isDragging"), f"{name}: scrolling ends the drag", str(ev))
+        t.check(ev[-1], f"{name}: the touch had moved the value", str(ev))
+        t.check(shown(page, sel) == was and target() == plan_was, f"{name}: slider and value are back on the state",
+                f"{was} {plan_was} -> {shown(page, sel)} {target()}")
+        t.check(svc(page) == [], f"{name}: scrolling writes nothing", json.dumps(svc(page)))
+        # The card lives on: a change in HA is drawn.
+        page.evaluate("""() => { const h = window.__hass, m = "select.evcc_openwb_mode";
+            h.states = { ...h.states, [m]: { ...h.states[m], state: "off" } }; window.__card.hass = { ...h, states: h.states }; }""")
+        settle(page); page.wait_for_timeout(350)
+        t.check(page.evaluate("!window.__card._pendingRender && !window.__card._inputBusy()"), f"{name}: the next change in HA renders")
+        if cfg is lp:
+            t.check(page.evaluate(f"{root}.querySelector('button.mode-btn.active')?.dataset.value") == "off", f"{name}: the new mode is drawn")
+        # A sideways drag still is a choice, written once.
+        ev = finger(page, sel, -8, 0)
+        now = shown(page, sel)
+        t.check(ev == ["pointerup", True] and now != was, f"{name}: a sideways drag moves the slider", f"{ev} {was} -> {now}")
+        if name == "plan target":
+            t.check(target() == [int(now[0]), True] and svc(page) == [], "plan target: the drag sets the target", str(target()))
+        else:
+            t.check(len(svc(page)) == 1 and str(svc(page)[0]["data"].get("value", svc(page)[0]["data"].get("option"))) == now[0],
+                    f"{name}: the drag is written once", json.dumps(svc(page)))
+        t.check(not errors, f"{name}: no console errors", "; ".join(errors)[:200])
+        done(page)
+
+    # A target the user had chosen before survives the scrolling, and one that
+    # another card's plan reset has emptied meanwhile is not brought back.
+    page = new_page(browser, 480, 1400)
+    open_card(page, port, config=plan)
+    drag = """(between) => { const c = window.__card, i = c.shadowRoot.querySelector("input.plan-soc-range"), st = c._planState.openwb;
+        st.soc = 70; st.dirty = true; c._lastRenderKey = null; c._render();
+        const fire = n => i.dispatchEvent(new PointerEvent(n, { bubbles: true, pointerType: "touch" }));
+        fire("pointerdown"); i.value = 65; i.dispatchEvent(new Event("input", { bubbles: true }));
+        if (between) window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail: { lpName: "openwb", cleared: true } }));
+        const during = st.soc; fire("pointercancel");
+        const s = c._planState.openwb; return [during, s.soc, !!s.dirty, i.value]; }"""
+    got = page.evaluate(drag, False)
+    t.check(got == [65, 70, True, "70"], "plan target: a choice made before the scrolling stays", str(got))
+    got = page.evaluate(drag, True)
+    t.check(got[0] is None and got[1] not in (65, 70) and got[2] is False and got[3] == str(got[1]), "plan target: a plan deleted meanwhile is not undone", str(got))
     done(page)
 
 
@@ -2903,6 +3144,7 @@ def contracts(browser, port, t):
     page.locator(in_card("input.plan-time-input")).fill("2026-09-18T14:00"); page.wait_for_timeout(300)
     t.check(not save.is_disabled() and page.locator(in_card(".plan-past")).count() == 0,
             "a time ahead of now unlocks it again", "")
+    settle(page)   # the preview of the new time still renders, and would lock the button before the click
     page.clock.set_fixed_time("2026-09-18T15:00:00+02:00")
     save.click(); page.wait_for_timeout(400)
     t.check(len(svc(page)) == n and page.locator(in_card(".plan-past")).count() == 1,
@@ -3532,6 +3774,20 @@ def traffic(browser, port, t):
     done(page)
 
 
+def prio_drag(page, lp, onto, cancel=False):
+    """Drags a row of the priority list to the top of another one."""
+    hb = page.locator(in_card(f'.priority-row[data-lp="{lp}"] .priority-handle')).bounding_box()
+    tb = page.locator(in_card(f'.priority-row[data-lp="{onto}"]')).bounding_box()
+    x, y = hb["x"] + hb["width"] / 2, hb["y"] + hb["height"] / 2
+    page.mouse.move(x, y); page.mouse.down()
+    dy = 2 if lp == onto else (tb["y"] + (4 if tb["y"] < y else tb["height"] - 4)) - y
+    page.mouse.move(x, y + dy, steps=6)
+    if cancel:
+        page.evaluate("""() => { const d = window.__card._priorityDragging;
+          d.handle.dispatchEvent(new PointerEvent('pointercancel', { pointerId: d.pointerId, isPrimary: true })); }""")
+    page.mouse.up(); settle(page)
+
+
 def priority_dnd(browser, port, t):
     """Regression for #170: drag & drop reorder in priority mode, then apply."""
     t.group("priority - drag and drop (#170)")
@@ -3563,10 +3819,9 @@ def priority_dnd(browser, port, t):
     t.check(marked() == 0 and applyOff(), "the applied values read as current while HA has not answered", f"{marked()} marked")
     push_states(page, {"number.evcc_wp_priority": "1", "number.evcc_openwb_priority": "0"}); settle(page)
     t.check(marked() == 0 and applyOff() and order() == ["wp", "openwb"], "HA confirms them: nothing marked, the order stays", f"{marked()} marked {order()}")
-    # A later change in evcc is a change against the order on the card, also
-    # when it brings back a value applied before.
-    push_states(page, {"number.evcc_wp_priority": "0"}); settle(page)
-    t.check(marked() == 1 and not applyOff(), "a priority changed in evcc afterwards shows as a change", f"{marked()} marked")
+    # Confirmed, the order is no longer the user's: the list follows evcc again.
+    push_states(page, {"number.evcc_wp_priority": "0", "number.evcc_openwb_priority": "1"}); settle(page)
+    t.check(marked() == 0 and applyOff() and order() == ["openwb", "wp"], "a priority changed in evcc afterwards moves the row, nothing to apply", f"{marked()} marked {order()}")
     done(page)
 
     # A value evcc does not take: HA never reports it, the note runs out and
@@ -3577,13 +3832,87 @@ def priority_dnd(browser, port, t):
     page.evaluate("""() => { const c = window.__card; c._expectMs = 400;
       // HA takes the call, evcc never reports the value: nothing comes back.
       c._hass.callService = (domain, service, data) => { window.__hass.serviceCalls.push({ domain, service, data }); return Promise.resolve(); };
-      c._priorityDraft.order = ['wp', 'openwb']; c._lastRenderKey = null; c._render(); }""")
-    settle(page)
+    }""")
+    prio_drag(page, "wp", "openwb")
     t.check(marked() == 2 and not applyOff(), "a new order marks both rows", f"{marked()} marked")
     page.locator(in_card("[data-priority-apply]")).click(); page.wait_for_timeout(100)
     t.check(marked() == 0 and applyOff(), "applied: nothing marked", f"{marked()} marked")
     page.wait_for_timeout(700); settle(page)
     t.check(marked() == 2 and not applyOff() and not errors, "without an answer from HA both rows are marked again", f"{marked()} marked {'; '.join(errors)[:120]}")
+    page.locator(in_card("[data-priority-reset]")).click(); settle(page)
+    t.check(order() == ["openwb", "wp"] and marked() == 0 and applyOff(), "reset goes back to the order in HA", f"{order()} {marked()} marked")
+    done(page)
+
+    # Only a drag makes a draft (review of 0.10.6): the list used to keep the
+    # order of its first render and offered to write it.
+    t.group("priority - the list follows HA until a row is dragged")
+    O, W = "number.evcc_openwb_priority", "number.evcc_wp_priority"
+    shown = lambda: page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.priority-row')].map(r => r.dataset.lp + ' ' + r.querySelector('.priority-target').textContent.trim())")
+    resetOff = lambda: page.locator(in_card("[data-priority-reset]")).is_disabled()
+    writes = lambda: [c for c in svc(page) if c["domain"] == "number"]
+    push = lambda sets: (push_states(page, sets), settle(page))
+    def state(want, apply_off, name):
+        t.check(shown() == want and applyOff() == apply_off, name, f"{shown()} apply {'off' if applyOff() else 'on'}")
+
+    page = new_page(browser, 480, 700)
+    errors = open_card(page, port, mode="priority", set={O: "unavailable", W: "unavailable"})
+    state(["openwb –", "wp –"], True, "without values the rows read a dash and nothing can be applied")
+    prio_drag(page, "wp", "openwb")
+    t.check(order() == ["openwb", "wp"] and page.evaluate("!window.__card._isDragging && !window.__card._priorityDraft"), "nor dragged", str(order()))
+    push({W: "1"})
+    state(["openwb –", "wp 1"], True, "one value of two is not enough, the rows stay")
+    push({O: "0"})
+    state(["wp 1", "openwb 0"], True, "all values there: the order of HA, nothing to apply")
+    push({O: "5", W: "3"})
+    state(["openwb 5", "wp 3"], True, "values with gaps show as they are")
+    push({O: "0", W: "0"})
+    state(["openwb 0", "wp 0"], True, "equal values are no change")
+
+    prio_drag(page, "wp", "wp")
+    t.check(page.evaluate("!window.__card._priorityDraft") and applyOff(), "a row dropped where it was makes no draft", str(shown()))
+    prio_drag(page, "wp", "openwb", cancel=True)
+    state(["openwb 0", "wp 0"], True, "a drag the browser cancels leaves the list as it was")
+    t.check(page.evaluate("!window.__card._isDragging && !window.__card._priorityDragging") and page.locator(in_card(".priority-placeholder, .priority-dragging")).count() == 0, "and the card is free again")
+
+    prio_drag(page, "wp", "openwb")
+    state(["wp 1(0)", "openwb 0"], False, "a drag makes the draft")
+    prio_drag(page, "openwb", "wp", cancel=True)
+    state(["wp 1(0)", "openwb 0"], False, "a cancelled second drag keeps it")
+    push({O: "4"})
+    state(["wp 1(0)", "openwb 0(4)"], False, "a change in evcc shows against the draft")
+    push({O: "unavailable"})
+    state(["wp 1(0)", "openwb –"], True, "a value HA loses locks the draft")
+    t.check(not resetOff(), "which can still be reset")
+    page.evaluate("() => { const c = window.__card; return c._priorityApply(c._currentVisible()); }")
+    t.check(writes() == [], "and nothing is written meanwhile", json.dumps(writes()))
+    push({O: "4"})
+    state(["wp 1(0)", "openwb 0(4)"], False, "with the value back the draft is there again")
+    push({O: "0", W: "1"})
+    t.check(page.evaluate("!window.__card._priorityDraft") and applyOff() and order() == ["wp", "openwb"], "evcc reaches the draft on its own: it is done", str(shown()))
+
+    # Applied, but only one of the two values arrives.
+    push({O: "1", W: "0"}); prio_drag(page, "wp", "openwb")
+    page.evaluate("""() => { const c = window.__card; c._expectMs = 1500;
+      c._hass.callService = (domain, service, data) => { window.__hass.serviceCalls.push({ domain, service, data }); return Promise.resolve(); }; }""")
+    page.locator(in_card("[data-priority-apply]")).click()
+    push({W: "1"})
+    t.check(page.evaluate("!!window.__card._priorityDraft") and applyOff(), "one value confirmed: the draft waits for the other", str(shown()))
+    page.wait_for_timeout(1700); settle(page)
+    state(["wp 1", "openwb 0(1)"], False, "the other never arrives: only that row is marked")
+
+    # Applied again, now HA answers with both, a while after the call.
+    page.locator(in_card("[data-priority-apply]")).click(); page.wait_for_timeout(100)
+    t.check(page.evaluate("!!window.__card._priorityDraft") and applyOff(), "applied again: the draft waits for HA", str(shown()))
+    push({O: "0"})
+    t.check(page.evaluate("!window.__card._priorityDraft") and applyOff(), "HA has every value: the draft is done", str(shown()))
+    push({O: "2"})
+    state(["openwb 2", "wp 1"], True, "from then on the list follows evcc")
+
+    # The same loadpoints under other entity ids are not the ones dragged.
+    prio_drag(page, "wp", "openwb")
+    page.evaluate("() => { window.__card._priorityDraft.signature = 'openwb=number.demo_openwb_priority|wp=number.demo_wp_priority'; window.__card._lastRenderKey = null; window.__card._render(); }")
+    t.check(page.evaluate("!window.__card._priorityDraft") and applyOff(), "a draft of another instance is dropped", str(shown()))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
     done(page)
 
 
@@ -6911,7 +7240,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

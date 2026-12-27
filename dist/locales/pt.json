@@ -354,6 +354,7 @@
   "planPreviewCost": "Custo estimado",
   "planPreviewCo2": "Emissão de CO₂",
   "planPreviewNoCharge": "Nenhuma carga necessária para este objetivo.",
+  "planPreviewWaiting": "Ainda não há dados tarifários para este período. O evcc fará o planeamento assim que estiverem disponíveis.",
   "phaseAuto": "Auto",
   "editorElementStatsFooter": "Rodapé de estatísticas",
   "editorNoLoadpointsFound": "Nenhum ponto de carga encontrado",

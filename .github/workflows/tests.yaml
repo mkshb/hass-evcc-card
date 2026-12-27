@@ -112,6 +112,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Check FEATURES against the latest marq24/ha-evcc
+        shell: bash   # sets pipefail, without it tee hides a failed check
+        run: python3 test/check_ha_evcc.py --clone | tee /tmp/contract.txt
+      - name: Publish result
+        if: always()
         run: |
-          python3 test/check_ha_evcc.py --clone | tee /tmp/contract.txt
           { echo '## ha-evcc contract'; echo; echo '```'; cat /tmp/contract.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

@@ -84,6 +84,7 @@ export class EvccCard extends HTMLElement {
     this._lpHeatingMap = {};    // loadpoint slug -> heating device (from capabilities)
     this._wsCache     = {};     // cacheKey -> { ts, data }
     this._wsInflight  = {};     // cacheKey -> Promise (de-dup concurrent fetches)
+    this._planPreviewAsked = {}; // loadpoint slug -> preview and end of prices last asked again for (_refreshWaitingPreview)
 
     // The kWh target each loadpoint's plan was last saved with from a card on
     // this page, kept while ha-evcc's plan_energy sensor is off (#207).
@@ -132,6 +133,7 @@ export class EvccCard extends HTMLElement {
     // we already hold; the setter renders only when something changed.
     if (this._hass) this.hass = this._hass;
     this._scheduleCapsRetry();
+    this._statsScheduleRefresh();
   }
 
   disconnectedCallback() {
@@ -145,6 +147,7 @@ export class EvccCard extends HTMLElement {
     if (this._renderTimer)   { clearTimeout(this._renderTimer);   this._renderTimer   = null; }
     if (this._wsRenderTimer) { clearTimeout(this._wsRenderTimer); this._wsRenderTimer = null; }
     if (this._capsRetryTimer) { clearTimeout(this._capsRetryTimer); this._capsRetryTimer = null; }
+    if (this._statsRefreshTimer) { clearTimeout(this._statsRefreshTimer); this._statsRefreshTimer = null; }
     // The re-mount sets the same hass object again; without a snapshot the
     // setter compares the key instead of the state identities, so the render
     // cancelled here is picked up and an unchanged card renders nothing.
@@ -261,6 +264,7 @@ export class EvccCard extends HTMLElement {
     this._lpHeatingMap = {};
     this._wsCache     = {};
     this._wsInflight  = {};
+    this._planPreviewAsked = {};
     this._loadCapabilities();
   }
 
