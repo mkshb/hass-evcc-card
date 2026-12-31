@@ -2885,6 +2885,37 @@ def editor(browser, port, t):
     fm("vehicle").select_option("id7")
     t.check(last().get("vehicle") == "id7" and "repeating_plan_vehicles" not in last(),
             "a vehicle picked beside a leftover list drops the list", json.dumps(last()))
+    # The device, the pictures and the mapping belong to the vehicle they were
+    # set for. The repeatplan mode does not show them, but a vehicle picked there
+    # must not take them along: back in the vehicle mode the card named ID7
+    # would unlock the EX30.
+    OWN = {"vehicle_device": "f1c0de00volvoex30fixture000000001", "vehicle_image": "/local/ex30.png",
+           "vehicle_image_connected": "/local/ex30_p.png", "vehicle_image_charging": "/local/ex30_c.png",
+           "vehicle_entities": {"lock": "lock.volvo_ex30_schloss"}}
+    kept = lambda: {k: v for k, v in last().items() if k in OWN}
+    for mode in ("repeatplan", "vehicle"):
+        mount({"mode": mode, "vehicle": "ex30", "title": "Auto", "vehicle_actions": True, **OWN})
+        fm("vehicle").select_option("id7"); page.wait_for_timeout(300)
+        t.check(last() == {"mode": mode, "vehicle": "id7", "title": "Auto", "vehicle_actions": True},
+                f"another vehicle in the {mode} mode drops what was set for the one before, and nothing else", json.dumps(last()))
+    mount({"mode": "vehicle", "vehicle": "ex30", **OWN})
+    fm("mode").select_option("repeatplan"); page.wait_for_timeout(300)
+    there = kept()
+    fm("title").fill("Pläne"); page.wait_for_timeout(300)
+    titled = kept()
+    fm("mode").select_option("vehicle"); page.wait_for_timeout(300)
+    t.check(there == OWN and titled == OWN and kept() == OWN and last().get("vehicle") == "ex30",
+            "the same vehicle keeps its settings through the repeatplan mode and back", json.dumps(last()))
+    mount({"mode": "repeatplan", "vehicle": "ex30", "vehicle_actions": True, **OWN})
+    fm("vehicle").select_option("id7"); page.wait_for_timeout(300)
+    fm("mode").select_option("vehicle"); page.wait_for_timeout(300)
+    locks = page.evaluate("""async (config) => {
+      const c = document.createElement("evcc-card");
+      c.setConfig(config); c.hass = window.__hass; document.body.appendChild(c);
+      await new Promise(r => setTimeout(r, 900));
+      const r = c.shadowRoot, out = { slug: r.querySelector(".vehicle-block")?.dataset.vehicle, ex30: r.innerHTML.includes("volvo_ex30") };
+      c.remove(); return out; }""", last())
+    t.check(locks == {"slug": "id7", "ex30": False}, "the card for the vehicle picked there offers nothing of the other car", json.dumps(locks))
 
     mount({"mode": "vehicle", "vehicle": "ex30", "vehicle_image_charging": "/local/ex30_c.png"})
     # Device and pictures sit in folded panels below the form, closed at first,
@@ -4785,6 +4816,13 @@ def editor_instances(browser, port, t):
     got = last(page)
     t.check(got.get("prefix") == "evcc_demo_" and "stats_exclude_loadpoints" not in got and got.get("mode") == "stats",
             "an instance switch clears the loadpoints the statistics leave out", json.dumps(got))
+    # So is the vehicle, and with it everything set for it.
+    mount(page, {"mode": "vehicle", "vehicle": "ex30", "vehicle_device": "none", "vehicle_image": "/local/a.png", "vehicle_image_connected": "/local/b.png",
+                 "vehicle_image_charging": "/local/c.png", "vehicle_entities": {"lock": "lock.volvo_ex30_schloss"}, "vehicle_actions": True, "title": "Auto"})
+    sel.select_option("evcc_demo_"); page.wait_for_timeout(200)
+    got = last(page)
+    t.check(got == {"mode": "vehicle", "prefix": "evcc_demo_", "vehicle_actions": True, "title": "Auto"},
+            "an instance switch clears the vehicle and what was set for it", json.dumps(got))
     done(page)
 
 

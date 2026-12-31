@@ -30,6 +30,16 @@ function unsetToUndefined(v) {
   return v;
 }
 
+// Another vehicle means another device, other pictures and another mapping:
+// what was set belonged to the vehicle before it, so it goes from the config
+// about to be written, along with the lists of vehicles from before. Every
+// field that changes the vehicle calls this, whether its mode shows these
+// settings or not: they would come back unseen with the vehicle mode.
+function dropVehicleSettings(next) {
+  Object.assign(next, { vehicles: undefined, repeating_plan_vehicles: undefined, vehicle_device: undefined, vehicle_entities: undefined,
+    vehicle_image: undefined, vehicle_image_connected: undefined, vehicle_image_charging: undefined });
+}
+
 const MODE_DESC = {
   loadpoint:  "editorModeDescLoadpoint",
   compact:    "editorModeDescCompact",
@@ -590,10 +600,9 @@ export class EvccCardEditor extends HTMLElement {
         label: this._t("editorInstanceLabel"), helper: this._t("editorInstanceHint"),
         write: v => (this._instances.length > 0 && v === this._instances[0].prefix) ? undefined : v,
         after: next => {
-          Object.assign(next, { loadpoint: undefined, loadpoints: undefined, no_plan: undefined, no_pv: undefined, repeating_plan_vehicles: undefined,
-            stats_exclude_loadpoints: undefined,
-            vehicle: undefined, vehicles: undefined, vehicle_device: undefined, vehicle_image: undefined,
-            vehicle_image_connected: undefined, vehicle_image_charging: undefined, vehicle_entities: undefined });
+          Object.assign(next, { loadpoint: undefined, loadpoints: undefined, no_plan: undefined, no_pv: undefined,
+            stats_exclude_loadpoints: undefined, vehicle: undefined });
+          dropVehicleSettings(next);
         },
       }));
     }
@@ -667,15 +676,14 @@ export class EvccCardEditor extends HTMLElement {
       ], value, {
         label: this._t("editorVehicleTitle"),
         helper: (list || rplanSlugs).length === 1 ? this._t("editorRepeatPlanVehicleHint") : undefined,
-        after: next => { next.repeating_plan_vehicles = undefined; },
+        after: dropVehicleSettings,
       }));
     }
 
     // The vehicle this card is for. One card shows one vehicle, so this is a
     // plain choice: with a single vehicle in the installation the card takes it
     // by itself and the first option says so, with several one has to be
-    // picked. Another vehicle means another device, another picture and another
-    // mapping: what was set belonged to the vehicle before it, so it goes.
+    // picked.
     const vehicles = mode === "vehicle" && this._hass ? discoverVehicles(this._hass, this._getPrefix()) : {};
     const vSlugs   = Object.keys(vehicles).sort();
     if (vSlugs.length) {
@@ -690,8 +698,7 @@ export class EvccCardEditor extends HTMLElement {
         ...(value !== UNSET && !vSlugs.includes(value) ? [opt(value, value)] : []),
       ], value, {
         label: this._t("editorVehicleTitle"), helper: this._t("editorVehicleHint"),
-        after: next => Object.assign(next, { vehicles: undefined, repeating_plan_vehicles: undefined, vehicle_device: undefined,
-          vehicle_image: undefined, vehicle_image_connected: undefined, vehicle_image_charging: undefined, vehicle_entities: undefined }),
+        after: dropVehicleSettings,
       }));
       if (selectVehicle(vehicles, c)) fields.push(flag("vehicle_actions", { label: this._t("editorVehicleActions"), section: "content" }));
     }
