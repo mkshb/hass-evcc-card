@@ -583,7 +583,6 @@ export class EvccCardEditor extends HTMLElement {
     const flag = (name, extra = {}) =>
       ({ name, schema: { name, selector: { boolean: {} } }, value: c[name] === true, ...extra });
 
-    const showLoadpoints    = ["loadpoint", "compact", "plan", "priority"].includes(mode);
     const single            = SINGLE_LOADPOINT_MODES.includes(mode);
     const showNoPlan        = ["loadpoint", "compact"].includes(mode);
     const showChargeCurrent = ["loadpoint", "compact"].includes(mode);
@@ -666,7 +665,7 @@ export class EvccCardEditor extends HTMLElement {
         helper: oneLp ? this._t("editorLoadpointHint") : undefined,
         after: next => { next.loadpoints = undefined; this._fitLoadpoints(next); },
       }));
-    } else if (showLoadpoints && lps.length) {
+    } else if (mode === "priority" && lps.length) {
       // A `loadpoint` from YAML is the list of one it stands for: shown in the
       // list and dropped once the list is written, as the card takes only one
       // of the two.
@@ -674,11 +673,13 @@ export class EvccCardEditor extends HTMLElement {
         { label: this._t("editorShowLoadpointsTitle"), helper: this._t("editorShowLoadpointsHint"),
           after: next => { next.loadpoint = undefined; } }));
     }
-    // A card for one loadpoint has no other to hide it among, unless evcc has
-    // disabled that one: hiding it then empties the card.
-    const oneOff = oneLp && this._hass && isLoadpointDisabled(this._hass,
-      { disabled_in_config: `binary_sensor.${this._getPrefix()}${oneLp}_disabled_in_config` });
-    if (showLoadpoints && !(single && oneLp && !oneOff)) {
+    // How to treat a loadpoint evcc has disabled matters only where the card
+    // would draw it: in the loadpoint and compact modes, when the one picked, or
+    // with none picked every one, is disabled. Otherwise the card takes one that
+    // is enabled, and the plan and priority modes leave out disabled ones
+    // whatever this says. A value set before stays in the config.
+    const lpOff = lp => isLoadpointDisabled(this._hass, { disabled_in_config: `binary_sensor.${this._getPrefix()}${lp}_disabled_in_config` });
+    if (["loadpoint", "compact"].includes(mode) && this._hass && shown.length && shown.every(lpOff)) {
       fields.push(pick("disabled_loadpoints", [
         tOpt(UNSET,  "editorDisabledLoadpointsHide"),
         tOpt("dim",  "editorDisabledLoadpointsDim"),

@@ -2657,13 +2657,13 @@ def editor(browser, port, t):
         sec(name).locator("summary").first.click()
 
     # --- selects -----------------------------------------------------------------
-    for sel, value in (("language", "en"), ("size", "large"), ("disabled_loadpoints", "dim"),
+    for sel, value in (("language", "en"), ("size", "large"),
                        ("charge_current_settings", "expanded")):
         before = count()
         fm(sel).select_option(value)
         t.check(last().get(sel) == value and count() == before + 1,
                 f"{sel} writes config.{sel} in one event", json.dumps({k: last().get(k) for k in (sel,)}))
-    for sel in ("language", "size", "disabled_loadpoints"):
+    for sel in ("language", "size"):
         fm(sel).select_option("__unset")
         t.check(sel not in last(), f"{sel} back to its default drops the key", json.dumps(last()))
 
@@ -2715,6 +2715,37 @@ def editor(browser, port, t):
     page.evaluate(wp_off, True)
     mount({"mode": "loadpoint", "loadpoint": "wp"})
     t.check(fm("disabled_loadpoints").count() == 1, "for one loadpoint disabled in evcc, disabled_loadpoints is offered", "")
+    # Offered only where it changes the card: the loadpoint and compact modes
+    # with the loadpoint they would draw disabled in evcc.
+    offered = lambda: fm("disabled_loadpoints").count() == 1
+    LP_MODES = ("loadpoint", "compact", "plan", "priority")
+    OTHERS = ("site", "flow", "grid", "battery", "optimizer", "forecast", "vehicle", "stats", "repeatplan", "debug")
+    got = {}
+    for mode in LP_MODES:
+        for lp in (None, "openwb", "wp"):
+            mount({"mode": mode, **({"loadpoint": lp} if lp else {})})
+            got[f"{mode} {lp}"] = offered()
+    for mode in OTHERS:
+        mount({"mode": mode}); got[mode] = offered()
+    t.check([k for k, v in got.items() if v] == ["loadpoint wp", "compact wp"],
+            "disabled_loadpoints is offered for a disabled loadpoint in the loadpoint and compact modes only", json.dumps(got))
+    # Kept through modes that do not offer it.
+    mount({"mode": "loadpoint", "loadpoint": "wp"})
+    fld('ha-form details[data-section="section_content"]').evaluate("d => { d.open = true; }")
+    fm("disabled_loadpoints").select_option("dim")
+    for mode in ("plan", "compact"):
+        fm("mode").select_option(mode); page.wait_for_timeout(200)
+    t.check(last() == {"mode": "compact", "loadpoint": "wp", "disabled_loadpoints": "dim"} and fm("disabled_loadpoints").input_value() == "dim",
+            "a value set stays through a mode that does not offer it", json.dumps(last()))
+    fm("disabled_loadpoints").select_option("__unset")
+    t.check("disabled_loadpoints" not in last(), "disabled_loadpoints back to its default drops the key", json.dumps(last()))
+    page.evaluate(wp_off.replace("evcc_wp", "evcc_openwb"), True)
+    got = {}
+    for mode in LP_MODES:
+        mount({"mode": mode}); got[mode] = offered()
+    t.check(got == {"loadpoint": True, "compact": True, "plan": False, "priority": False},
+            "with every loadpoint disabled and none picked it is offered as well", json.dumps(got))
+    page.evaluate(wp_off.replace("evcc_wp", "evcc_openwb"), False)
     page.evaluate(wp_off, False)
     mount({"mode": "loadpoint", "loadpoints": "openwb"})
     t.check(fm("loadpoint").input_value() == "openwb" and count() == 0, "the shorthand of one shows as that loadpoint, not rewritten", fm("loadpoint").input_value())
