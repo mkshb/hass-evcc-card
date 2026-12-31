@@ -628,9 +628,11 @@ export class EvccCardEditor extends HTMLElement {
 
     // One loadpoint per card in the loadpoint, compact and plan modes, picked
     // like the vehicle: with a single loadpoint the card takes it by itself
-    // and the first option says so, with several one has to be picked.
+    // and the first option says so, with several one has to be picked. A list
+    // of several from before selects none of them: the card refuses it, and a
+    // name shown as picked could not be picked to replace it.
     if (single && lps.length) {
-      const value = c.loadpoint ?? (filter ? filter[0] : UNSET);
+      const value = filter?.length === 1 ? filter[0] : UNSET;
       fields.push(pick("loadpoint", [
         opt(UNSET, lps.length === 1 ? this._t("editorLoadpointAuto", { val: lps[0] }) : this._t("editorLoadpointPick")),
         ...lps.map(lp => opt(lp, lp)),
@@ -662,13 +664,13 @@ export class EvccCardEditor extends HTMLElement {
     }
 
     // One vehicle per repeatplan card, picked like the loadpoint above.
-    // Compared without case, as the card does.
+    // Compared without case, as the card does; a list of several selects none.
     const rplanSlugs = mode === "repeatplan" ? this._availableVehicleSlugs : [];
     if (rplanSlugs.length) {
       const title  = slug => String(slug).replace(/_/g, " ").replace(/\b\w/g, ch => ch.toUpperCase());
       const known  = v => rplanSlugs.find(s => s.toLowerCase() === String(v).toLowerCase()) ?? String(v);
       const list   = repeatPlanFilter(c);
-      const value  = c.vehicle ? known(c.vehicle) : (list ? known(list[0]) : UNSET);
+      const value  = list?.length === 1 ? known(list[0]) : UNSET;
       fields.push(pick("vehicle", [
         opt(UNSET, rplanSlugs.length === 1 ? this._t("editorVehicleAuto", { val: title(rplanSlugs[0]) }) : this._t("editorVehiclePick")),
         ...rplanSlugs.map(slug => opt(slug, title(slug))),

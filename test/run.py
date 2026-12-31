@@ -2885,6 +2885,24 @@ def editor(browser, port, t):
     fm("vehicle").select_option("id7")
     t.check(last().get("vehicle") == "id7" and "repeating_plan_vehicles" not in last(),
             "a vehicle picked beside a leftover list drops the list", json.dumps(last()))
+    # A list of several from before 0.10.0: the card refuses it, so the editor
+    # selects none of them. The first name shown as picked could not be picked,
+    # as choosing what a select already shows changes nothing.
+    takes = lambda: page.evaluate("""(c) => { try { document.createElement("evcc-card").setConfig(c); return true; }
+      catch (e) { return e.message; } }""", last())
+    for mode, key, field, names in (("loadpoint", "loadpoints", "loadpoint", ["openwb", "wp"]), ("compact", "loadpoints", "loadpoint", ["openwb", "wp"]),
+                                    ("plan", "loadpoints", "loadpoint", ["openwb", "wp"]),
+                                    ("repeatplan", "repeating_plan_vehicles", "vehicle", ["ex30", "id7"])):
+        for name in names:
+            mount({"mode": mode, key: names})
+            t.check(fm(field).input_value() == "__unset" and count() == 0,
+                    f"{mode}: a list of several selects none and is not rewritten", f"{fm(field).input_value()}, {count()} events")
+            fm(field).select_option(name); page.wait_for_timeout(200)
+            t.check(last() == {"mode": mode, field: name} and takes() is True,
+                    f"{mode}: {name} from the list is picked directly and the card takes it", f"{json.dumps(last())} {takes()}")
+        mount({"mode": mode, key: names[:1]})
+        t.check(fm(field).input_value() == names[0] and count() == 0,
+                f"{mode}: a list of one still shows as that one, not rewritten", fm(field).input_value())
     # The device, the pictures and the mapping belong to the vehicle they were
     # set for. The repeatplan mode does not show them, but a vehicle picked there
     # must not take them along: back in the vehicle mode the card named ID7
