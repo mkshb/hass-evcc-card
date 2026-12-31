@@ -7275,6 +7275,70 @@ def plan_block(browser, port, t):
             f"{before} before, {len(previews(page)) - n} after")
     done(page)
 
+    # Save and delete sit below the preview. The loading note was lower than the
+    # chart, so they moved up and down again around every new preview, and a
+    # click pressed before and released after that move was lost.
+    t.group("plan - the buttons stay put while a preview loads")
+    WATCH = """() => { const r = window.__card.shadowRoot; window.__tops = new Set(); window.__loads = 0;
+      const f = () => { const b = r.querySelector("button.plan-btn.save"); if (b) window.__tops.add(b.getBoundingClientRect().top);
+        if (r.querySelector(".plan-preview-loading")) window.__loads++; window.__watch = requestAnimationFrame(f); };
+      cancelAnimationFrame(window.__watch); f(); }"""
+    seen = lambda page: page.evaluate("({ tops: [...window.__tops], loads: window.__loads })")
+    still = lambda s: len(s["tops"]) == 1 and s["loads"] > 0
+    def change_time(page):
+        page.locator(in_card("input.plan-time-input")).fill("2026-09-19T09:30")
+        page.locator(in_card("input.plan-time-input")).dispatch_event("change")
+    def change_target(page):
+        page.locator(in_card("input.plan-soc-range")).focus(); page.keyboard.press("ArrowLeft")
+    for width, extra in ((400, {}), (280, {}), (400, {"size": "large"})):
+        page = new_page(browser, 700, 1800)
+        open_card(page, port, config={"mode": "plan", "loadpoint": "openwb", **extra}, width=width, set={**PLAN, "binary_sensor.evcc_openwb_plan_active": "on"})
+        settle(page); page.wait_for_timeout(700)
+        for what, act in (("a save", lambda p: p.locator(in_card("button.plan-btn.save")).click()), ("another time", change_time),
+                          ("another target", change_target), ("a delete", lambda p: p.locator(in_card("button.plan-btn.delete")).click())):
+            page.evaluate(WATCH); act(page)
+            page.wait_for_function("window.__loads > 0 && !!window.__card.shadowRoot.querySelector('.plan-preview > svg rect')")
+            page.wait_for_timeout(700)
+            got = seen(page)
+            t.check(still(got) and page.locator(in_card(".plan-preview svg rect")).count() > 0, f"{width} px {extra or ''}: the buttons do not move through {what}", json.dumps(got))
+        # A preview without a chart keeps its own height, and so does the first
+        # one, which has nothing before it to go by.
+        heights = page.evaluate("""() => { const c = window.__card, r = c.shadowRoot, h = () => r.querySelector(".plan-preview").offsetHeight;
+          const read = c._wsPlanPreviewCached, draw = () => { c._lastRenderKey = null; c._render(); return h(); };
+          const out = { chart: h() };
+          c._planPreviewShown = {}; c._wsPlanPreviewCached = () => null; out.first = draw();
+          c._wsPlanPreviewCached = () => ({ error: "x" }); out.error = draw();
+          c._wsPlanPreviewCached = () => null; out.errorLoading = draw();
+          c._wsPlanPreviewCached = read; draw(); return out; }""")
+        t.check(heights["first"] == heights["chart"] or width < 400 and abs(heights["first"] - heights["chart"]) <= 16,
+                f"{width} px {extra or ''}: the first loading note takes the space of a chart", json.dumps(heights))
+        t.check(heights["error"] == heights["errorLoading"] < heights["chart"], f"{width} px {extra or ''}: after a short note it stays that short", json.dumps(heights))
+        done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set={**PLAN, "binary_sensor.evcc_openwb_plan_active": "on"})
+    settle(page); page.wait_for_timeout(700)
+    # The answer is held back until the button is pressed, so the chart returns
+    # between press and release however fast the machine is.
+    page.evaluate("""() => { const c = window.__card, read = c._wsPlanPreviewCached; window.__hold = true;
+      c._wsPlanPreviewCached = function (...a) { return window.__hold ? null : read.apply(this, a); };
+      window.__draw = () => { c._lastRenderKey = null; c._render(); }; }""")
+    page.locator(in_card("button.plan-btn.save")).click()
+    page.wait_for_function("!!window.__card.shadowRoot.querySelector('.plan-preview-loading')")
+    note = page.evaluate("""() => { const r = window.__card.shadowRoot, s = r.querySelector(".plan-preview-space");
+      return { loading: !!r.querySelector(".plan-preview-loading"), hidden: s && getComputedStyle(s).visibility, aria: s?.getAttribute("aria-hidden"),
+               text: r.querySelector(".plan-preview").innerText.trim() }; }""")
+    t.check(note["loading"] and note["hidden"] == "hidden" and note["aria"] == "true" and note["text"] == json.loads((ROOT / "dist/locales/de.json").read_text())["planPreviewLoading"],
+            "while it loads only the note shows, the preview before is neither seen nor read out", json.dumps(note))
+    box = page.locator(in_card("button.plan-btn.delete")).bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down(); held = page.locator(in_card(".plan-preview-loading")).count()
+    page.evaluate("window.__hold = false; window.__draw()")
+    page.wait_for_function("!!window.__card.shadowRoot.querySelector('.plan-preview > svg rect')")
+    page.mouse.up(); page.wait_for_timeout(200)
+    calls = [c["service"] for c in svc(page)]
+    t.check(held == 1 and calls[-1].startswith("del_"), "a click on delete held while the chart comes back still deletes", f"{held} {calls}")
+    done(page)
+
     t.group("plan - a reset drops the previews of its loadpoint only")
     page = new_page(browser, 480, 1600)
     open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)

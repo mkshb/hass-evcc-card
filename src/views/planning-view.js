@@ -433,7 +433,7 @@ export const planningView = {
     const d = new Date(state.time);
     if (isNaN(d.getTime())) return "";
     const ts = d.toISOString();
-    if (hold) return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div></div>`;
+    if (hold) return this._renderPlanPreviewLoading(lpName);
     // Cache-only read: serve the cached preview, prime one fetch if absent.
     // Never refetches on its own → an idle plan card makes zero backend calls.
     // While an input change waits for its debounced fetch (_requestPlanPreview),
@@ -442,11 +442,14 @@ export const planningView = {
     const settled = !this._planPreviewDebounce[lpName];
     const res = this._wsPlanPreviewCached(opts, settled);
     if (!res) {
-      return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div></div>`;
+      return this._renderPlanPreviewLoading(lpName);
     }
-    if (res.error) {
-      return `<div class="plan-preview"><div class="plan-preview-error">${this._t("planPreviewError")}</div></div>`;
-    }
+    // Kept for the time the next answer takes (_renderPlanPreviewLoading).
+    const shown = (html) => {
+      this._planPreviewShown[lpName] = html;
+      return `<div class="plan-preview">${html}</div>`;
+    };
+    if (res.error) return shown(`<div class="plan-preview-error">${this._t("planPreviewError")}</div>`);
     const preview = res.data;
     // Without a plan the duration says why, as in evcc's own UI: 0 is a target
     // already reached, more is a plan evcc puts off because the target lies
@@ -455,11 +458,11 @@ export const planningView = {
     if (!Array.isArray(preview?.plan) || preview.plan.length === 0) {
       if (preview?.duration > 0) {
         if (settled) this._refreshWaitingPreview(lpName, opts, preview, d.getTime());
-        return `<div class="plan-preview">${this._renderPlanPreviewSummary(preview)}<div class="plan-preview-info">${this._t("planPreviewWaiting")}</div></div>`;
+        return shown(`${this._renderPlanPreviewSummary(preview)}<div class="plan-preview-info">${this._t("planPreviewWaiting")}</div>`);
       }
-      return preview?.duration === 0
-        ? `<div class="plan-preview"><div class="plan-preview-info">${this._t("planPreviewNoCharge")}</div></div>`
-        : `<div class="plan-preview"><div class="plan-preview-error">${this._t("planPreviewError")}</div></div>`;
+      return shown(preview?.duration === 0
+        ? `<div class="plan-preview-info">${this._t("planPreviewNoCharge")}</div>`
+        : `<div class="plan-preview-error">${this._t("planPreviewError")}</div>`);
     }
 
     // Fetch matching forecast for background bars.
@@ -476,7 +479,19 @@ export const planningView = {
 
     const chart = this._renderPlanPreviewChart(forecastRates, preview.plan, preview, unit);
     const summary = this._renderPlanPreviewSummary(preview, unit);
-    return `<div class="plan-preview">${summary}${chart}</div>`;
+    return shown(`${summary}${chart}`);
+  },
+
+  // The note while evcc computes a preview, over the space of what stood there
+  // before, or of a chart when there was nothing yet. Save and delete sit right
+  // below: a note lower than the chart moved them up and, with the answer, down
+  // again, and a click whose press and release fell on either side of that move
+  // was lost. The space is invisible and hidden from screen readers, so what it
+  // still says about the plan before does not matter.
+  _renderPlanPreviewLoading(lpName) {
+    const space = this._planPreviewShown[lpName]
+      ?? `${this._renderPlanPreviewSummary({ duration: 5400, power: 11000 })}<svg viewBox="0 0 400 80" style="width:100%;height:auto;display:block"></svg>`;
+    return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div><div class="plan-preview-space" aria-hidden="true">${space}</div></div>`;
   },
 
   _renderPlanPreviewChart(forecastRates, planRates, preview, unit) {
@@ -1013,8 +1028,9 @@ export const planCss = `
       select.plan-precondition-select { flex: 1; padding: 4px 8px; border: 1px solid var(--divider-color, #4b5563); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); font-size: .82rem; }
       .plan-row .toggle { margin-left: auto; }
       .plan-error { margin-top: 8px; padding: 6px 10px; border-radius: 6px; background: #ef444422; color: #ef4444; font-size: .78rem; word-break: break-all; }
-      .plan-preview { margin: 10px 0 4px; }
-      .plan-preview-loading { text-align: center; padding: 12px; font-size: .78rem; color: var(--secondary-text-color); }
+      .plan-preview { position: relative; margin: 10px 0 4px; }
+      .plan-preview-space { visibility: hidden; }
+      .plan-preview-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; font-size: .78rem; color: var(--secondary-text-color); }
       .plan-preview-error, .plan-preview-info { padding: 8px 10px; border-radius: 6px; background: var(--secondary-background-color, rgba(0,0,0,.08)); color: var(--secondary-text-color); font-size: .78rem; }
       .plan-preview-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px; }
       .plan-preview-left, .plan-preview-right { display: flex; flex-direction: column; }

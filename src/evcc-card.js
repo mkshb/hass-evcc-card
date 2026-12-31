@@ -84,6 +84,7 @@ export class EvccCard extends HTMLElement {
     this._lpHeatingMap = {};    // loadpoint slug -> heating device (from capabilities)
     this._wsCache     = {};     // cacheKey -> { ts, data }
     this._wsInflight  = {};     // cacheKey -> Promise (de-dup concurrent fetches)
+    this._planPreviewShown = {}; // loadpoint slug -> markup of the preview shown last, the space the loading note keeps
     this._planPreviewAsked = {}; // loadpoint slug -> preview and end of prices last asked again for (_refreshWaitingPreview)
 
     // The kWh target each loadpoint's plan was last saved with from a card on
@@ -265,6 +266,7 @@ export class EvccCard extends HTMLElement {
     this._wsCache     = {};
     this._wsInflight  = {};
     this._planPreviewAsked = {};
+    this._planPreviewShown = {};
     this._loadCapabilities();
   }
 
