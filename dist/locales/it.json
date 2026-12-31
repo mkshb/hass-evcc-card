@@ -587,6 +587,7 @@
   "editorVehicleImagePlaceholder": "oppure un percorso, es. /local/ex30.png",
   "editorVehicleImagePick": "Immagine dalla libreria multimediale",
   "editorVehicleImageRemove": "Rimuovi immagine",
+  "editorVehicleImageInvalid": "Non salvato. Usa un percorso (/local/...), un indirizzo (http:// o https://) o un'immagine dai media, senza spazi.",
   "editorVehicleImageConnectedTitle": "Immagine al punto di ricarica",
   "editorVehicleImageConnectedHint": "Mostrata mentre il veicolo è collegato a un punto di ricarica evcc. Senza, resta l'immagine del veicolo.",
   "editorVehicleImageChargingTitle": "Immagine in ricarica",

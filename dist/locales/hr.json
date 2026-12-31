@@ -587,6 +587,7 @@
   "editorVehicleImagePlaceholder": "ili putanja, npr. /local/ex30.png",
   "editorVehicleImagePick": "Slika iz medijske biblioteke",
   "editorVehicleImageRemove": "Ukloni sliku",
+  "editorVehicleImageInvalid": "Nije spremljeno. Koristite putanju (/local/...), adresu (http:// ili https://) ili sliku iz medija, bez razmaka.",
   "editorVehicleImageConnectedTitle": "Slika na punionici",
   "editorVehicleImageConnectedHint": "Prikazuje se dok je vozilo priključeno na evcc punionicu. Bez nje ostaje slika vozila.",
   "editorVehicleImageChargingTitle": "Slika tijekom punjenja",

@@ -587,6 +587,7 @@
   "editorVehicleImagePlaceholder": "ou um caminho, p. ex. /local/ex30.png",
   "editorVehicleImagePick": "Imagem da biblioteca multimédia",
   "editorVehicleImageRemove": "Remover imagem",
+  "editorVehicleImageInvalid": "Não guardado. Use um caminho (/local/...), um endereço (http:// ou https://) ou uma imagem dos média, sem espaços.",
   "editorVehicleImageConnectedTitle": "Imagem no ponto de carregamento",
   "editorVehicleImageConnectedHint": "Mostrada enquanto o veículo está ligado a um ponto de carregamento evcc. Sem ela mantém-se a imagem do veículo.",
   "editorVehicleImageChargingTitle": "Imagem durante o carregamento",

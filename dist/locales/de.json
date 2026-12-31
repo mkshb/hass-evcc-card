@@ -587,6 +587,7 @@
   "editorVehicleImagePlaceholder": "oder ein Pfad, z. B. /local/ex30.png",
   "editorVehicleImagePick": "Bild aus den Medien",
   "editorVehicleImageRemove": "Bild entfernen",
+  "editorVehicleImageInvalid": "Nicht übernommen. Erlaubt sind ein Pfad (/local/...), eine Adresse (http:// oder https://) oder ein Bild aus den Medien, jeweils ohne Leerzeichen.",
   "editorVehicleImageConnectedTitle": "Bild an der Wallbox",
   "editorVehicleImageConnectedHint": "Erscheint, solange das Fahrzeug an einem evcc-Ladepunkt eingesteckt ist. Ohne dieses Bild bleibt das Fahrzeugbild.",
   "editorVehicleImageChargingTitle": "Bild beim Laden",

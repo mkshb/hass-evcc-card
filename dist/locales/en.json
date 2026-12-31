@@ -587,6 +587,7 @@
   "editorVehicleImagePlaceholder": "or a path, e.g. /local/ex30.png",
   "editorVehicleImagePick": "Picture from the media library",
   "editorVehicleImageRemove": "Remove picture",
+  "editorVehicleImageInvalid": "Not saved. Use a path (/local/...), an address (http:// or https://) or a picture from the media library, without spaces.",
   "editorVehicleImageConnectedTitle": "Picture at the charge point",
   "editorVehicleImageConnectedHint": "Shown while the vehicle is plugged in at an evcc charge point. Without one the vehicle picture stays.",
   "editorVehicleImageChargingTitle": "Picture while charging",

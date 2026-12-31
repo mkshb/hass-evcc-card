@@ -587,6 +587,7 @@
   "editorVehicleImagePlaceholder": "ou un chemin, p. ex. /local/ex30.png",
   "editorVehicleImagePick": "Image de la médiathèque",
   "editorVehicleImageRemove": "Retirer l'image",
+  "editorVehicleImageInvalid": "Non enregistré. Utilisez un chemin (/local/...), une adresse (http:// ou https://) ou une image des médias, sans espaces.",
   "editorVehicleImageConnectedTitle": "Image à la borne",
   "editorVehicleImageConnectedHint": "Affichée tant que le véhicule est branché sur une borne evcc. Sans elle, l'image du véhicule reste.",
   "editorVehicleImageChargingTitle": "Image pendant la charge",

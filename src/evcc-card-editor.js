@@ -115,6 +115,8 @@ const EDITOR_CSS = `
   .vehicle-media { margin-top: 6px; }
   .vehicle-media:empty { display: none; }
   .vehicle-media + .vehicle-image-row { margin-top: 6px; }
+  .vehicle-image-invalid { color: var(--error-color, #db4437); }
+  .vehicle-image-invalid:empty { display: none; }
   .vehicle-image-row { display: flex; align-items: center; gap: 4px; }
   .vehicle-image-row .ha-input { flex: 1; min-width: 0; }
   .vehicle-image-clear {
@@ -160,6 +162,7 @@ export class EvccCardEditor extends HTMLElement {
     this._disabled  = [];   // ha-evcc entities disabled in the registry
     this._enabling  = {};   // entity id -> outcome of enabling it here (disabled-entities.js)
     this._vehicleMapOpen = false;   // the entity mapping of the card's vehicle unfolded
+    this._vehicleImageDrafts = {};  // picture key -> what was typed there and not taken over
   }
 
   _t(key, replacements = {}) {
@@ -479,21 +482,42 @@ export class EvccCardEditor extends HTMLElement {
   // A picture of the card's vehicle (`key`: vehicle_image or one of the
   // pictures for a state): HA's media picker, and a text field underneath for
   // a path or an address (and to show what was picked). A set picture gets a
-  // button next to the field that removes it.
+  // button next to the field that removes it. An address the card would refuse
+  // stays in the field with a note under it, and the config keeps its picture.
   _vehicleImageField(key) {
     const remove  = this._t("editorVehicleImageRemove");
     const current = this._config[key] || "";
+    const draft   = this._vehicleImageDraft(key);
+    const id      = key.replace(/_/g, "-");
     return `
       <div class="vehicle-media" data-vehicle-media="${key}"></div>
       <div class="vehicle-image-row">
-        <input id="${key.replace(/_/g, "-")}" class="ha-input" type="text" data-vehicle-image="${key}"
-               value="${this._esc(current)}" placeholder="${this._esc(this._t("editorVehicleImagePlaceholder"))}">
+        <input id="${id}" class="ha-input" type="text" data-vehicle-image="${key}"
+               aria-describedby="${id}-invalid"${draft === null ? "" : ` aria-invalid="true"`}
+               value="${this._esc(draft ?? current)}" placeholder="${this._esc(this._t("editorVehicleImagePlaceholder"))}">
         <button type="button" class="vehicle-image-clear" data-vehicle-image-clear="${key}"
                 title="${this._esc(remove)}" aria-label="${this._esc(remove)}"${current ? "" : " hidden"}>${CLEAR_ICON}</button>
-      </div>`;
+      </div>
+      <div class="hint vehicle-image-invalid" id="${id}-invalid" role="status">${draft === null ? "" : this._esc(this._t("editorVehicleImageInvalid"))}</div>`;
+  }
+
+  // What was typed for a picture and not taken over, or null. It belongs to the
+  // vehicle and the picture it was typed over: once either is another one, from
+  // the form or from the YAML, it is gone.
+  _vehicleImageDraft(key) {
+    const draft = this._vehicleImageDrafts[key];
+    if (!draft) return null;
+    if (draft.owner === this._vehicleImageOwner() && draft.over === this._config[key]) return draft.text;
+    delete this._vehicleImageDrafts[key];
+    return null;
+  }
+
+  _vehicleImageOwner() {
+    return `${this._getPrefix()}|${(vehicleSlug(this._config) || "").toLowerCase()}`;
   }
 
   _setVehicleImage(key, value) {
+    delete this._vehicleImageDrafts[key];
     this._config = { ...this._config, [key]: value || undefined };
     this._fire();
   }
@@ -1080,19 +1104,29 @@ export class EvccCardEditor extends HTMLElement {
     this.shadowRoot.querySelectorAll("input[data-vehicle-image]").forEach(inp => {
       const key   = inp.dataset.vehicleImage;
       const clear = this.shadowRoot.querySelector(`[data-vehicle-image-clear="${key}"]`);
+      const note = this.shadowRoot.getElementById(inp.getAttribute("aria-describedby"));
+      const mark = (invalid) => {
+        if (invalid) inp.setAttribute("aria-invalid", "true"); else inp.removeAttribute("aria-invalid");
+        if (note) note.textContent = invalid ? this._t("editorVehicleImageInvalid") : "";
+      };
       const set = (value) => {
         this._setVehicleImage(key, value);
+        mark(false);
         if (clear) clear.hidden = !value;
         const picker = this.shadowRoot.querySelector(`[data-vehicle-media="${key}"] ha-selector`);
         if (picker && !isMediaSourceId(value)) picker.value = undefined;
       };
       inp.addEventListener("change", () => {
         const val = inp.value.trim();
-        if (val && !isVehicleImage(val)) inp.value = "";
-        set(val && isVehicleImage(val) ? val : null);
+        if (val && !isVehicleImage(val)) {
+          this._vehicleImageDrafts[key] = { text: val, owner: this._vehicleImageOwner(), over: this._config[key] };
+          mark(true);
+          return;
+        }
+        set(val || null);
       });
       inp.addEventListener("input", () => {
-        if (!inp.value.trim() && this._config[key]) set(null);
+        if (!inp.value.trim() && (this._config[key] || this._vehicleImageDraft(key) !== null)) set(null);
       });
     });
     this.shadowRoot.querySelectorAll("[data-vehicle-image-clear]").forEach(btn => {

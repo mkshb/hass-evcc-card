@@ -587,6 +587,7 @@
   "editorVehicleImagePlaceholder": "of een pad, bijv. /local/ex30.png",
   "editorVehicleImagePick": "Afbeelding uit de mediabibliotheek",
   "editorVehicleImageRemove": "Afbeelding verwijderen",
+  "editorVehicleImageInvalid": "Niet opgeslagen. Gebruik een pad (/local/...), een adres (http:// of https://) of een afbeelding uit de media, zonder spaties.",
   "editorVehicleImageConnectedTitle": "Afbeelding bij de laadpaal",
   "editorVehicleImageConnectedHint": "Getoond zolang het voertuig op een evcc-laadpunt is aangesloten. Zonder blijft de voertuigafbeelding staan.",
   "editorVehicleImageChargingTitle": "Afbeelding tijdens het laden",

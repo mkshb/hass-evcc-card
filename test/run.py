@@ -2979,7 +2979,46 @@ def editor(browser, port, t):
             and page.evaluate("document.querySelector('evcc-card-editor').shadowRoot.activeElement?.id") == "vehicle-image",
             "emptying the field removes the picture at once, without leaving it", json.dumps(last()))
     img.fill("javascript:alert(1)"); img.dispatch_event("change")
-    t.check("vehicle_image" not in last(), "a path the card would reject is not written, the key goes again", json.dumps(last()))
+    t.check("vehicle_image" not in last(), "a path the card would reject is not written", json.dumps(last()))
+    # A typo must not cost the picture that was there: the config keeps it, the
+    # text stays to be corrected, and a note says why it was not taken.
+    IMAGES = ("vehicle_image", "vehicle_image_connected", "vehicle_image_charging")
+    ifld = lambda key: fld(f'input[data-vehicle-image="{key}"]')
+    note = lambda key: fld(f'#{key.replace("_", "-")}-invalid').inner_text()
+    rerender = "document.querySelector('evcc-card-editor')._render()"
+    for key in IMAGES:
+        old = {"mode": "vehicle", "vehicle": "ex30", key: "/local/alt.png"}
+        mount(old)
+        fld('details[data-panel="vehicle_images"]').evaluate("d => { d.open = true; }")
+        quiet = note(key) == "" and ifld(key).get_attribute("aria-invalid") is None
+        for bad in ("local/neu.png", "http:/x/neu.png", "/local/neu auto.png", "javascript:alert(1)"):
+            ifld(key).fill(bad); ifld(key).dispatch_event("change")
+            t.check(quiet and count() == 0 and ifld(key).input_value() == bad and note(key).startswith("Nicht übernommen")
+                    and ifld(key).get_attribute("aria-invalid") == "true",
+                    f"{key}: {bad} is not taken, the picture stays, text and note show", f"{count()} events, {ifld(key).input_value()!r}, {note(key)!r}")
+        page.evaluate(rerender)
+        t.check(ifld(key).input_value() == "javascript:alert(1)" and note(key) != "" and count() == 0,
+                f"{key}: text and note survive a re-render", ifld(key).input_value())
+        ifld(key).fill("/local/neu.png"); ifld(key).dispatch_event("change")
+        t.check(last() == {**old, key: "/local/neu.png"} and note(key) == "" and ifld(key).get_attribute("aria-invalid") is None,
+                f"{key}: the corrected path is written and the note goes", json.dumps(last()))
+        ifld(key).fill("local/x.png"); ifld(key).dispatch_event("change")
+        ifld(key).fill("")
+        t.check(key not in last() and note(key) == "", f"{key}: emptying the field removes picture and note", json.dumps(last()))
+        page.evaluate(rerender)
+        t.check(ifld(key).input_value() == "", f"{key}: and nothing of it comes back", ifld(key).input_value())
+    for old in ({"vehicle_image": "/local/alt.png"}, {}):
+        mount({"mode": "vehicle", "vehicle": "ex30", **old})
+        ifld("vehicle_image").evaluate("i => { i.value = 'local/x.png'; i.dispatchEvent(new Event('change')); }")
+        fm("vehicle").select_option("id7"); page.wait_for_timeout(200)
+        t.check(last() == {"mode": "vehicle", "vehicle": "id7"} and ifld("vehicle_image").input_value() == "",
+                "another vehicle does not take over the text that was refused", f"{json.dumps(last())} {ifld('vehicle_image').input_value()!r}")
+    mount({"mode": "vehicle", "vehicle": "ex30", "vehicle_image": "/local/alt.png"})
+    ifld("vehicle_image").evaluate("i => { i.value = 'local/x.png'; i.dispatchEvent(new Event('change')); }")
+    page.evaluate("document.querySelector('evcc-card-editor').setConfig({ mode: 'vehicle', vehicle: 'ex30', vehicle_image: '/local/yaml.png' })")
+    t.check(ifld("vehicle_image").input_value() == "/local/yaml.png", "a picture changed in the YAML replaces the refused text", ifld("vehicle_image").input_value())
+    mount({"mode": "vehicle", "vehicle": "ex30"})
+    fld('details[data-panel="vehicle_images"]').evaluate("d => { d.open = true; }")
     # Home Assistant's media selector, stood in for by an element that keeps what it is given.
     page.evaluate("""() => { if (!customElements.get("ha-selector")) customElements.define("ha-selector", class extends HTMLElement {}); }""")
     page.wait_for_timeout(300)
@@ -2994,6 +3033,11 @@ def editor(browser, port, t):
     page.evaluate(f"{pick}.dispatchEvent(new CustomEvent('value-changed', {{ detail: {{ value: undefined }} }}))")
     t.check("vehicle_image" not in last(), "clearing the selector drops the key again", json.dumps(last()))
     page.evaluate(f"{pick}.dispatchEvent(new CustomEvent('value-changed', {{ detail: {{ value: {{ media_content_id: 'media-source://media_source/local/ex30.png', media_content_type: 'image/png' }} }} }}))")
+    fld('[data-vehicle-image-clear="vehicle_image"]').click()
+    ifld("vehicle_image").fill("local/x.png"); ifld("vehicle_image").dispatch_event("change")
+    page.evaluate(f"{pick}.dispatchEvent(new CustomEvent('value-changed', {{ detail: {{ value: {{ media_content_id: 'media-source://media_source/local/ex30.png', media_content_type: 'image/png' }} }} }}))")
+    t.check(ifld("vehicle_image").input_value() == "media-source://media_source/local/ex30.png" and note("vehicle_image") == "",
+            "a pick from the media replaces the refused text", ifld("vehicle_image").input_value())
     fld('[data-vehicle-image-clear="vehicle_image"]').click()
     t.check("vehicle_image" not in last() and page.evaluate(f"{pick}.value") is None,
             "the remove button also empties the media selector", json.dumps(last()))
