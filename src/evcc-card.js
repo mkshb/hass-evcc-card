@@ -193,6 +193,8 @@ export class EvccCard extends HTMLElement {
         this._evccInstances = instances;
         this._instancePrefix = probePrefix;
         this._entryId = entryId;
+        const before = this._detectedPrefix;
+        this._detectedPrefix = prefix;
         // Probe the ha-evcc WebSocket data API once the entry_id is known.
         this._loadCapabilities();
         // The config may have changed while the registry call was in flight.
@@ -200,8 +202,7 @@ export class EvccCard extends HTMLElement {
         // Honour an explicitly configured prefix, but still keep the detected one.
         // A disabled entity can change what a view offers (a limit without its
         // clear button, the warning triangle), so those renders start over too.
-        const changed = (!this._config.prefix && prefix !== this._detectedPrefix) || disabled.length > 0 || Object.keys(renamed ?? {}).length > 0;
-        this._detectedPrefix = prefix;
+        const changed = (!this._config.prefix && before !== this._detectedPrefix) || disabled.length > 0 || Object.keys(renamed ?? {}).length > 0;
         if (changed) {
           this._lastRenderKey = null;
           if (this._renderTimer) {
@@ -253,6 +254,10 @@ export class EvccCard extends HTMLElement {
     this._instancePrefix = wanted;
     const chosen  = (wanted && this._evccInstances.find(i => i.prefix === wanted)) || this._evccInstances[0] || null;
     const entryId = chosen?.entryId ?? null;
+    // The prefix the card falls back to without `prefix` belongs to the entry:
+    // left on the instance shown before, the card would draw that one and send
+    // its plans to the other.
+    if (chosen) this._detectedPrefix = chosen.prefix;
     if (entryId === this._entryId) return;
     this._entryId     = entryId;
     this._caps        = null;

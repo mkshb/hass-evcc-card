@@ -1757,6 +1757,42 @@ def renderkey(browser, port, t):
     done(page)
 
 
+def instance_switch(browser, port, t):
+    """`prefix` set, changed and dropped again on a running card: the entities it
+    shows and the entry id behind its plans always name the same installation."""
+    t.group("instances - prefix and entry id move together")
+    page = new_page(browser, 480, 1200)
+    errors = open_card(page, port, config={"mode": "plan", "loadpoint": "openwb", "prefix": "evcc2_"}, second={"prefix": "evcc2_"})
+    page.wait_for_timeout(300)
+    now = lambda: page.evaluate("""() => { const c = window.__card; c._render();
+      return { prefix: c._getPrefix(), entry: c._entryId, known: c._evccInstances.find(i => i.prefix === c._getPrefix())?.entryId }; }""")
+    first = now()
+    t.check(first["prefix"] == "evcc2_" and first["entry"] == first["known"], "a configured prefix brings its entry", json.dumps(first))
+    page.evaluate("window.__card.setConfig({ mode: 'plan', loadpoint: 'openwb' })"); settle(page)
+    plain = now()
+    t.check(plain["prefix"] == "evcc_" and plain["entry"] == plain["known"] != first["entry"],
+            "the prefix dropped: entities and entry go back to the first installation", json.dumps(plain))
+    page.evaluate("window.__card.setConfig({ mode: 'plan', loadpoint: 'openwb', prefix: 'evcc2_' })"); settle(page)
+    t.check(now() == first, "and with the prefix set again to the second", json.dumps(now()))
+
+    # The config changes while the registry is still being read.
+    for start, then, want in (("evcc2_", None, "evcc_"), (None, "evcc2_", "evcc2_")):
+        got = page.evaluate("""async ([start, then]) => {
+          const cfg = p => ({ mode: "plan", loadpoint: "openwb", ...(p ? { prefix: p } : {}) });
+          const c = document.createElement("evcc-card"), h = window.__hass;
+          let go; const gate = new Promise(r => { go = r; });
+          const hass = { ...h, callWS: async m => { if (m.type === "config/entity_registry/list") await gate; return h.callWS(m); } };
+          c.setConfig(cfg(start)); c.hass = hass; document.body.appendChild(c);
+          await new Promise(r => setTimeout(r, 50));
+          c.setConfig(cfg(then)); go();
+          await new Promise(r => setTimeout(r, 600));
+          const out = { prefix: c._getPrefix(), entry: c._entryId, known: c._evccInstances.find(i => i.prefix === c._getPrefix())?.entryId };
+          c.remove(); return out; }""", [start, then])
+        t.check(got["prefix"] == want and got["entry"] == got["known"], f"prefix {start} changed to {then} while the registry is read: {want} with its entry", json.dumps(got))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+
+
 def lifecycle(browser, port, t):
     """Detach the same card element and attach it again.
 
@@ -7552,7 +7588,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
