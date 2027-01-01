@@ -2385,6 +2385,22 @@ def pressed_state(browser, port, t):
     done(page)
 
 
+def price_labels(browser, port, t):
+    """The axis labels of the price lane with prices close to zero."""
+    t.group("optimizer - price labels close to zero")
+    page = new_page(browser, 480, 1600); page.clock.set_fixed_time(OPT_TIME)
+    open_card(page, port, mode="optimizer", optimizer="plan")
+    labels = lambda lo, hi: page.evaluate("""([lo, hi]) => { const c = window.__card, { m, page, sel } = c._optLast, el = document.createElement("div");
+      el.innerHTML = c._renderOptChart({ ...m, priceFixed: false, pN: m.pN.map((_, k) => k % 2 ? lo : hi) }, page, sel);
+      return [...el.querySelector(".opt-chart-svg").querySelectorAll('text[text-anchor="end"]')].map(e => [e.textContent, +e.getAttribute("y"), +e.previousElementSibling.getAttribute("y1")]); }""", [lo, hi])
+    for lo, hi, n, moved in ((-.004, .32, 3, True), (-.05, .34, 3, True), (-.2, .01, 3, True), (-.15, .30, 3, False), (.05, .3, 2, False), (-.3, -.1, 2, False)):
+        got = labels(lo, hi); ys = sorted(y for _, y, _ in got)
+        off = {s: abs(y - 3.85 - line) for s, y, line in got}
+        t.check(len(got) == n and all(b - a >= 11 for a, b in zip(ys, ys[1:])) and (off["0"] > .2) == moved and off["0"] <= 12.1 and all(v <= .2 for s, v in off.items() if s != "0"),
+                f"{lo} to {hi}: {n} labels, each readable", json.dumps(got))
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8270,7 +8286,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "pressed": pressed_state, "a11y": a11y, "priority_keys": priority_keys, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "price_labels": price_labels, "pressed": pressed_state, "a11y": a11y, "priority_keys": priority_keys, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

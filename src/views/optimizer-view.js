@@ -565,9 +565,10 @@ export const optimizerView = {
       if (new Date(t).getHours() % step === 0) ticks.push(t);
     }
 
-    const grid = (y, label) =>
+    // `ty`: where the label stands when its line is too close to another one.
+    const grid = (y, label, ty = y) =>
       `<line x1="${ML}" x2="${W - MR}" y1="${f1(y)}" y2="${f1(y)}" stroke="var(--divider-color,#444)" stroke-width="0.5"/>` +
-      `<text x="${ML - 5}" y="${f1(y + AXIS_FONT * 0.35)}" text-anchor="end" font-size="${AXIS_FONT}" fill="var(--secondary-text-color,#888)">${escHtml(label)}</text>`;
+      `<text x="${ML - 5}" y="${f1(ty + AXIS_FONT * 0.35)}" text-anchor="end" font-size="${AXIS_FONT}" fill="var(--secondary-text-color,#888)">${escHtml(label)}</text>`;
     const stripes = (id, color) =>
       `<pattern id="${id}" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
       `<line x1="0" y1="0" x2="0" y2="4" stroke="var(${color})" stroke-width="1.5" opacity="0.35"/></pattern>`;
@@ -592,7 +593,10 @@ export const optimizerView = {
         // From the zero line up, and down for negative prices.
         const { hi, lo } = l;
         const yp = p => y0 + (hi - p) / ((hi - lo) || 1) * l.h;
-        for (const [v, label] of l.axis) s += grid(yp(v), label);
+        // With prices just below or above zero the 0 makes room for theirs.
+        const gap  = AXIS_FONT + 1;
+        const zero = Math.min(Math.max(yp(0), hi > 0 ? yp(hi) + gap : -Infinity), lo < 0 ? yp(lo) - gap : Infinity);
+        for (const [v, label] of l.axis) s += grid(yp(v), label, v === 0 ? zero : yp(v));
         for (const k of slots) {
           const ya = yp(Math.max(0, m.pN[k])), yb = yp(Math.min(0, m.pN[k]));
           if (yb - ya < 0.05) continue;
