@@ -2020,6 +2020,25 @@ def battery_plan_off(browser, port, t):
     done(page)
 
 
+def preview_scale(browser, port, t):
+    """The bars of the plan preview rank by price, charging or not."""
+    t.group("plan - the scale of the preview")
+    page = new_page(browser, 480, 1400)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"})
+    draw = lambda prices, charge, fc=True: page.evaluate("""([prices, charge, fc]) => { const h = 3600000, t0 = Date.now() + h;
+      const rate = i => ({ start: new Date(t0 + i * h).toISOString(), end: new Date(t0 + (i + 1) * h).toISOString(), value: prices[i] });
+      const el = document.createElement("div"); el.innerHTML = window.__card._renderPlanPreviewChart(fc ? prices.map((_, i) => rate(i)) : [], charge.map(rate), {}, "");
+      return [...el.querySelectorAll("rect")].map(r => +r.getAttribute("height")); }""", [prices, charge, fc])
+    for name, prices, charge in (("charging in the cheapest slots", [.30, .10, .12, .40, .25], [1, 2]), ("charging in a dear slot", [.20, .60, .25, .22], [1])):
+        hs = draw(prices, charge)
+        rank = lambda v: sorted(range(len(v)), key=lambda i: v[i])
+        t.check(len(hs) == len(prices) and rank(hs) == rank(prices) and min(hs) >= 10 and max(hs) == 52, f"{name}: the height follows the price", str(hs))
+    t.check(len(set(draw([.3, .3, .3], [1]))) == 2, "one price for all: the charging slot is the higher one", str(draw([.3, .3, .3], [1])))
+    hs = draw([.1, .2], [0, 1], False)
+    t.check(hs[0] < hs[1], "without a tariff forecast the plan's own slots are scaled", str(hs))
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7905,7 +7924,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

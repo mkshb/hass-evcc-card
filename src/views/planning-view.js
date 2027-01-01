@@ -548,14 +548,13 @@ export const planningView = {
     const xOffset = Math.round((CW - totalBarW) / 2);
     const barX0 = i => ML + xOffset + i * (bw + GAP);
 
-    // Check if forecast (non-charging) values have meaningful variation
-    const fVals = slots.filter(s => !s.charging).map(s => s.value);
-    const fMax = fVals.length > 0 ? Math.max(...fVals) : 0;
-    const fMin = fVals.length > 0 ? Math.min(...fVals) : 0;
-    const fRange = fMax - fMin;
+    // One scale for all slots: the plan charges in the cheapest ones, which
+    // would otherwise lie below it.
+    const fMin = Math.min(...slots.map(s => s.value));
+    const fRange = Math.max(...slots.map(s => s.value)) - fMin;
     const hasVariation = fRange > 0.001;
 
-    // Bar height: if forecast values vary, scale proportionally.
+    // Bar height: if the values vary, scale proportionally.
     // If flat (e.g. fixed price fallback), use fixed heights.
     const barH = (v, charging) => {
       if (hasVariation) {
