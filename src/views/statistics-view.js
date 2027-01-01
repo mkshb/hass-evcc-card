@@ -858,12 +858,14 @@ export const statisticsView = {
         positionTooltip(bar);
         tooltip.dataset.activeBar = barKey(bar);
       };
-      chartWrap.addEventListener("mouseover", (e) => {
-        const bar = e.target.closest(".evcc-bar");
+      // Only a mouse hovers. A tap reports a mouseover as well, right before its
+      // click, which would then find the tooltip open and close it.
+      chartWrap.addEventListener("pointerover", (e) => {
+        const bar = e.pointerType !== "touch" && e.target.closest(".evcc-bar");
         if (bar) showTooltip(bar);
       });
-      chartWrap.addEventListener("mouseout", (e) => {
-        if (e.target.closest(".evcc-bar")) tooltip.hidden = true;
+      chartWrap.addEventListener("pointerout", (e) => {
+        if (e.pointerType !== "touch" && e.target.closest(".evcc-bar")) tooltip.hidden = true;
       });
       chartWrap.addEventListener("click", (e) => {
         const bar = e.target.closest(".evcc-bar");

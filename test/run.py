@@ -2253,6 +2253,26 @@ def language_numbers(browser, port, t):
         done(page)
 
 
+def chart_touch(browser, port, t):
+    """The tooltip of the statistics chart, tapped."""
+    t.group("stats - the tooltip by touch")
+    ctx = browser.new_context(viewport={"width": 480, "height": 1400}, timezone_id=TIMEZONE, locale=LOCALE, has_touch=True)
+    ctx.route("**/favicon.ico", lambda r: r.fulfill(status=204))
+    page = ctx.new_page()
+    errors = open_card(page, port, mode="stats"); page.wait_for_timeout(600)
+    bars = page.evaluate("window.__card._statsChartData.buckets.map((b, i) => b.total > 0 ? i : -1).filter(i => i >= 0)")
+    bar  = lambda i: page.locator(in_card(f'.evcc-bar[data-idx="{i}"]'))
+    shown = lambda: page.evaluate("(() => { const e = window.__card.shadowRoot.querySelector('.evcc-chart-tooltip'); return e.hidden ? null : e.dataset.activeBar; })()")
+    a, b = bars[0], bars[-1]
+    steps = []
+    for i in (a, a, a, b):
+        bar(i).tap(); page.wait_for_timeout(80); steps.append(shown())
+    t.check(steps == [f"i{a}", None, f"i{a}", f"i{b}"], "a tap shows it, another on the same bar hides it, one on another bar moves it", str(steps))
+    bar(a).hover(); page.wait_for_timeout(50)
+    t.check(shown() == f"i{a}" and not errors, "the mouse shows it on hover", str(shown()))
+    ctx.close()
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8138,7 +8158,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
