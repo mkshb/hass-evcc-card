@@ -382,7 +382,7 @@ export const loadpointView = {
     // Mirror evcc's Mode.vue: when PV is hidden (no solar configured) the modes
     // depend on whether a dynamic tariff is available (smartCostAvailable). The
     // ha-evcc integration exposes no such flag, so we proxy it via a valid
-    // tariff sensor value (same signal used by the smart-cost block below).
+    // tariff sensor value.
     // With a real 'smart' mode only the [Off, Now] case is left to do; before
     // that, 'pv' stands in for it.
     let hidden    = [];

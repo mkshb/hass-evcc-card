@@ -921,6 +921,12 @@ def vehicle_mode(browser, port, t):
             ("plugged in with only a charging picture: the vehicle picture", {**ALL, "vehicle_image_connected": None}, NOT_CHARGING, PLAIN),
             ("a charging picture that does not load: the one at the charge point", {**ALL, "vehicle_image_charging": "/test/fixtures/missing.png"}, None, AT_LP)):
         page, errors = card(config={k: v for k, v in config.items() if v is not None}, set=st)
+        # Under load the 404 of the missing picture takes longer than any fixed
+        # pause: wait for the picture, up to five seconds, then see that it stays.
+        try:
+            page.wait_for_function("(want) => window.__card.shadowRoot.querySelector('.vehicle-image img')?.getAttribute('src') === want", arg=want, timeout=5000)
+        except Exception:
+            pass
         page.wait_for_timeout(300); settle(page)
         # the picture that does not load is the one 404 the browser reports
         errors = [e for e in errors if "missing.png" not in e and "status of 404" not in e]
@@ -1653,7 +1659,13 @@ def renderkey(browser, port, t):
 
     # Only the entities the last render read count. This card shows openwb, so
     # the heating loadpoint moving is nothing to it, while the tariff sensor,
-    # read past the discovery for the smart mode, is.
+    # read past the discovery for the modes it offers without solar, is.
+    def no_pv(on):
+        # The first change after a new config renders once more: get it over with.
+        page.evaluate("""(on) => { const c = window.__card; c.setConfig({ ...c._config, no_pv: on });
+          window.__push(st => { const id = 'sensor.evcc_openwb_charge_power'; st[id] = { ...st[id], state: on ? '4344' : '4345' }; }); }""", on)
+        page.wait_for_timeout(900)
+    no_pv(True)
     reads = page.evaluate("[...window.__card._readIds]")
     t.check(0 < len(reads) < len(page.evaluate("window.__card._evccIds")) and "sensor.evcc_tariff_grid" in reads
             and not any("_wp_" in i for i in reads),
@@ -1676,6 +1688,7 @@ def renderkey(browser, port, t):
     page.wait_for_timeout(900)
     t.check(page.evaluate("window.__renders") == 1, "a change on the tariff sensor, read past the discovery, renders",
             str(page.evaluate("window.__renders")))
+    no_pv(False)
 
     # An entity outside the evcc prefix that a render reads (the vehicle mode
     # reads the vehicle's own integration) is in the read set and has to be in
