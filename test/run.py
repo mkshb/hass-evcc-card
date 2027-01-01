@@ -1997,6 +1997,29 @@ def reading_line(browser, port, t):
             done(page)
 
 
+def battery_plan_off(browser, port, t):
+    """ha-evcc keeps the last plan after the optimizer was switched off."""
+    t.group("battery - the optimizer switched off")
+    page = new_page(browser, 480, 1600)
+    errors = open_card(page, port, mode="battery", battery_ext=True, optimizer=True, automatic="off")
+    seen = lambda: page.evaluate("(() => { const c = window.__card, r = c.shadowRoot; return { site: !!c._cachedEntities.site.optimizer, curve: !!r.querySelector('.batt-chart-svg path[stroke-dasharray]'), ext: r.querySelectorAll('.batt-extreme').length > 0, end: c._battLast.win.end > c._battLast.win.now, soc: !!r.querySelector('.batt-chart-svg path') }; })()")
+    on, off = {"site": True, "curve": True, "ext": True, "end": True, "soc": True}, {"site": True, "curve": False, "ext": False, "end": False, "soc": True}
+    t.check(seen() == on, "on: the forecast is there", json.dumps(seen()))
+    for state, want in (("off", off), ("unavailable", on), ("on", on)):
+        page.evaluate("s => { const h = window.__hass, id = 'switch.evcc_optimizer'; h.states = { ...h.states, [id]: { ...h.states[id], state: s } }; window.__card.hass = { ...h }; }", state); settle(page)
+        t.check(seen() == want, f"{state}: {'without it' if want is off else 'with it'}", json.dumps(seen()))
+    t.group("battery - renders on its own")
+    page.evaluate("""() => { const c = window.__card; window.__n = 0; const own = c._renderBatteryBlock; c._renderBatteryBlock = function (...a) { window.__n++; return own.apply(this, a); };
+      clearTimeout(c._battRefreshTimer); c._battRefreshTimer = null; c._battRefreshMs = 100; c._lastRenderKey = null; c._render(); }""")
+    page.wait_for_timeout(450); n = page.evaluate("window.__n")
+    t.check(3 <= n <= 6, "a render each time the minute is over, no more", str(n))
+    page.evaluate("window.__card.remove(); window.__n = 0"); page.wait_for_timeout(350)
+    t.check(page.evaluate("window.__n") == 0, "off the page it rests", str(page.evaluate("window.__n")))
+    page.evaluate("document.body.appendChild(window.__card)"); page.wait_for_timeout(350)
+    t.check(page.evaluate("window.__n") >= 2 and not errors, "back on the page it goes on", str(page.evaluate("window.__n")) + "; ".join(errors)[:200])
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7882,7 +7905,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

@@ -94,7 +94,7 @@ export const optimizerView = {
     // disabled"). A plan from before stays in ha-evcc, evcc hides it too.
     // Only "off" says so: unavailable or unknown (evcc not reached) is no
     // answer, the plan held and the loading and error notes cover that.
-    if (isLive(this._hass, site.optimizer) && stateVal(this._hass, site.optimizer) === "off") {
+    if (this._optSwitchedOff(site)) {
       return note(this._t("optDisabled"), this._battSwitchRow(this._t("optSwitch"),
         `data-entity="${site.optimizer}" data-domain="switch"`, false, site.optimizer));
     }
@@ -182,6 +182,10 @@ export const optimizerView = {
 
   // The card asks for the plan again while it is shown, as the plan changes
   // without any entity the card reads changing with it.
+  _optSwitchedOff(site) {
+    return isLive(this._hass, site?.optimizer) && stateVal(this._hass, site.optimizer) === "off";
+  },
+
   _optScheduleRefresh() {
     if (this._optRefreshTimer) return;
     this._optRefreshTimer = setTimeout(() => {

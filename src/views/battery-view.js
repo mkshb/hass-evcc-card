@@ -26,6 +26,9 @@ const SUGGESTION_ACTIONS = ["normal", "hold", "holddischarge", "charge", "holdch
 // result is in, at most FORECAST_BUSY.
 const FORECAST_RECHECK = [3000, 10000];
 const FORECAST_BUSY    = 15 * 1000;
+// Without a change in HA the card renders once a minute: now moves on, and a
+// new plan is asked for (_battScheduleRefresh).
+const REFRESH = 60 * 1000;
 
 // The settings tab last picked, per ha-evcc instance (prefix), so a card that
 // is opened again shows it. Storage that fails (private mode, full) only means
@@ -74,6 +77,7 @@ const icon = (path, size = 18, color = "currentColor") =>
 export const batteryView = {
   _renderBatteryBlock(site) {
     if (!site.battery_soc) return this._renderBattMissing(site);
+    this._battScheduleRefresh();
     const forecast = this._battForecast();
     return `
       <div class="battery-block">
@@ -85,6 +89,14 @@ export const batteryView = {
         ${this._config.hide_soc_chart === true ? "" : this._renderBattHistory(site, forecast)}
         ${this._renderBattSettings(site)}
       </div>`;
+  },
+
+  _battScheduleRefresh() {
+    if (this._battRefreshTimer) return;
+    this._battRefreshTimer = setTimeout(() => {
+      this._battRefreshTimer = null;
+      if (this._config.mode === "battery") this._render();
+    }, this._battRefreshMs ?? REFRESH);
   },
 
   // Without the state of charge there is no battery to show: instead of an
@@ -251,7 +263,9 @@ export const batteryView = {
   // both null while the optimizer is off. The card converts it the way evcc's
   // own battery view does (assets/js/components/Battery/history.ts). Null while
   // the command is missing, pending, failed or there is nothing to show.
+  // Switched off in evcc there is no plan either: ha-evcc keeps the last one.
   _battForecast() {
+    if (this._optSwitchedOff(this._cachedEntities?.site)) return null;
     const data = this._wsOptimizer()?.data;
     if (!data) return null;
     const series = this._battForecastSeries(data.evopt);
