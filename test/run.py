@@ -2207,6 +2207,28 @@ def charging_time(browser, port, t):
         done(page)
 
 
+def heating_empty(browser, port, t):
+    """ha-evcc answers an error of evcc with an empty list."""
+    t.group("stats - an empty energy history")
+    for name, scope, blank, want in (("everything empty", "total", "all", "note"), ("everything empty, a month", "month", "all", "note"),
+                                     ("the month failed", "month", "day", "note"), ("nothing empty", "month", None, "chart"),
+                                     ("a month without heating", "month", "quiet", "none")):
+        page = new_page(browser, 480, 1600)
+        open_card(page, port, config={"mode": "stats", "stats_period": scope}, energy_history=True)
+        got = page.evaluate("""async ([blank]) => { const c = window.__card, h = window.__hass, own = h.callWS.bind(h), now = new Date();
+          h.callWS = async m => { if (m.type !== "evcc_intg/energy_history") return own(m);
+            if (blank === "all" || (blank === "day" && m.aggregate === "day") || (blank === "quiet" && m.aggregate === "day")) return { series: [] };
+            const r = await own(m); if (blank === "quiet") for (const s of r.series) s.data = s.data.filter(d => { const x = new Date(d.start); return x.getMonth() !== now.getMonth() || x.getFullYear() !== now.getFullYear(); }); return r; };
+          for (const k of Object.keys(c._wsCache)) delete c._wsCache[k];
+          c._statsKind = "heating"; if (blank === "quiet") { c._statsYearSel = now.getFullYear(); c._statsMonthSel = now.getMonth(); }
+          c._render(); await new Promise(r => setTimeout(r, 500)); c._render(); await new Promise(r => setTimeout(r, 300)); c._render();
+          const r = c.shadowRoot; return { kind: c._statsKindCur(), note: r.querySelector(".stats-note")?.textContent ?? null, none: r.querySelector(".stats-chart-loading")?.textContent ?? null, chart: !!r.querySelector(".stats-chart-svg") }; }""", [blank])
+        ok = {"note": got["note"] == "Statistik nicht verfügbar" and not got["chart"], "chart": got["chart"] and not got["note"],
+              "none": got["none"] == "Keine Heizenergie" and not got["note"]}[want]
+        t.check(got["kind"] == "heating" and ok, f"{name}: {want}", json.dumps(got, ensure_ascii=False))
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8092,7 +8114,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

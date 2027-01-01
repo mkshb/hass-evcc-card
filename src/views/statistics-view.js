@@ -646,8 +646,15 @@ export const statisticsView = {
         ${this._renderStatsStepper(range, scope)}
       </div>
       ${this._renderStatsTabsRow()}`;
-    if (!series) {
-      const note = res?.error
+    // ha-evcc answers a request that failed in evcc with an empty list. So no
+    // series at all is no answer, unless another one has them and shows none
+    // for this period.
+    const empty  = r => Array.isArray(r?.data?.series) && !r.data.series.length;
+    const all    = this._statsHeatHistory(null);
+    const inMonths = (months ?? []).some(s => s.slots.some(x => x.kwh > 0 && this._sessionInScope(new Date(x.y, x.m, x.d), scope)));
+    const failed = empty(res) && (empty(all) || inMonths);
+    if (!series || failed) {
+      const note = res?.error || failed
         ? `<div class="stats-note">${escHtml(this._t("statsUnavailable"))}</div>`
         : `<div class="stats-chart-loading">…</div>`;
       return `<div class="stats">${head}${note}</div>`;
