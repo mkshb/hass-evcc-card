@@ -17,6 +17,12 @@ const ICON_LIMIT_WARN    = "M13 14H11V8H13M13 18H11V16H13M16.7 4H15V2H9V4H7.3C6.
 const ICON_HEATER_LIMIT  = "M17.41 11.83L20.58 15L22 13.59L17.41 9L12.82 13.59L14.24 15L17.41 11.83M10 13V5C10 3.34 8.66 2 7 2S4 3.34 4 5V13C1.79 14.66 1.34 17.79 3 20S7.79 22.66 10 21 12.66 16.21 11 14C10.72 13.62 10.38 13.28 10 13M7 4C7.55 4 8 4.45 8 5V8H6V5C6 4.45 6.45 4 7 4Z";
 
 // Loadpoint and compact modes: header, mode selector, power row, vehicle and session info, toggles. Methods are mixed into EvccCard.prototype.
+// Marks a button as on right away, ahead of the render that confirms it.
+function setPressed(btn, cls, on) {
+  btn.classList.toggle(cls, on);
+  btn.setAttribute("aria-pressed", String(on));
+}
+
 export const loadpointView = {
   _renderLoadpoint(lpName, ents) {
     const charging   = ents.charging  ? isOn(this._hass, ents.charging)  : false;
@@ -73,7 +79,7 @@ export const loadpointView = {
     const tabBar = `
       <div class="compact-tabs">
         ${tabs.map((tab, i) => noPlan && tab.key === "tabPlan" ? "" : `
-          <button class="compact-tab ${activeTab === i ? "active" : ""}"
+          <button class="compact-tab ${activeTab === i ? "active" : ""}" aria-pressed="${activeTab === i}"
                   data-lp="${escAttr(lpName)}" data-tab="${i}">
             <span class="compact-tab-icon">${tab.icon}</span>
             <span class="compact-tab-label">${this._t(tab.key)}</span>
@@ -412,7 +418,7 @@ export const loadpointView = {
         const tKey    = isSmart ? "modeSmart" : (heating && HEATING_LABELS[val]) || cfg.tKey;
         const label   = this._t(tKey);
         return `
-      <button class="mode-btn ${current === val ? "active" : ""}"
+      <button class="mode-btn ${current === val ? "active" : ""}" aria-pressed="${current === val}"
               data-entity="${ents.mode}" data-value="${val}">
         <span class="mode-icon">${icon}</span>
         <span class="mode-label">${label}</span>
@@ -443,7 +449,7 @@ export const loadpointView = {
       "once": this._t("alwaysChargeOnce"),
     };
     const buttons = options.map(opt => `
-        <button class="pill-btn ac-btn ${opt === current ? "active" : ""}"
+        <button class="pill-btn ac-btn ${opt === current ? "active" : ""}" aria-pressed="${opt === current}"
                 data-entity="${entityId}" data-value="${escAttr(opt)}">
           ${LABELS[opt] ?? escHtml(opt)}
         </button>`).join("");
@@ -547,7 +553,7 @@ export const loadpointView = {
     const boostOn        = showBoostChip ? isOn(this._hass, ents.battery_boost) : false;
     const battPlusIcon   = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M16,20H8V14H10V12H8V6H16V20M14,4V2H10V4H8C6.89,4 6,4.89 6,6V20A2,2 0 0,0 8,22H16A2,2 0 0,0 18,20V6C18,4.89 17.11,4 16,4H14M11,9H13V11H15V13H13V15H11V13H9V11H11V9Z"/></svg>`;
     const boostChip      = showBoostChip ? `
-      <button class="boost-activate-btn ${boostOn ? "on" : ""}"
+      <button class="boost-activate-btn ${boostOn ? "on" : ""}" aria-pressed="${boostOn}"
               data-entity="${ents.battery_boost}"
               data-domain="switch"
               data-on="${boostOn}">
@@ -814,6 +820,7 @@ export const loadpointView = {
           else body.setAttribute("hidden", "");
         }
         btn.classList.toggle("active", !expanded);
+        btn.setAttribute("aria-expanded", String(!expanded));
       });
     });
 
@@ -830,7 +837,7 @@ export const loadpointView = {
         if (body) body.removeAttribute("hidden");
         this._currentBlockExpanded[lpName] = true;
         const toggleBtn = block.querySelector("[data-lp-current-toggle]");
-        if (toggleBtn) toggleBtn.classList.add("active");
+        if (toggleBtn) { toggleBtn.classList.add("active"); toggleBtn.setAttribute("aria-expanded", "true"); }
         const section = block.querySelector(`[data-lp-smart-cost-section="${lpName}"]`);
         if (section) {
           section.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -863,7 +870,7 @@ export const loadpointView = {
         // By the tab's number, not its place: with `no_plan` the plan tab is
         // left out and the ones after it move up.
         block.querySelectorAll("button.compact-tab").forEach(b =>
-          b.classList.toggle("active", parseInt(b.dataset.tab) === tabIdx));
+          setPressed(b, "active", parseInt(b.dataset.tab) === tabIdx));
         block.querySelectorAll(".compact-panel").forEach((p, i) =>
           i === tabIdx ? p.removeAttribute("hidden") : p.setAttribute("hidden", ""));
       });
@@ -873,7 +880,7 @@ export const loadpointView = {
       btn.addEventListener("click", () => {
         const on = btn.dataset.on === "true";
         this._toggleEntity("switch", btn.dataset.entity, on);
-        btn.classList.toggle("on", !on);
+        setPressed(btn, "on", !on);
         btn.dataset.on = String(!on);
       });
     });
@@ -892,7 +899,7 @@ export const loadpointView = {
         const on     = btn.dataset.on === "true";
         const domain = btn.dataset.domain;
         this._toggleEntity(domain, btn.dataset.entity, on);
-        btn.classList.toggle("on", !on);
+        setPressed(btn, "on", !on);
         btn.dataset.on = String(!on);
         if (btn.dataset.lp) this._requestPlanPreview(btn.dataset.lp);
       });
@@ -918,15 +925,14 @@ export const loadpointView = {
     const group = btn.closest(groupSel);
     const was   = group?.querySelector(`${buttonSel}.active`);
     if (group) {
-      group.querySelectorAll(buttonSel).forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
+      group.querySelectorAll(buttonSel).forEach(b => setPressed(b, "active", b === btn));
     }
     const call = this._setSelectOption(btn.dataset.entity, btn.dataset.value);
     call?.catch?.((e) => {
       console.warn("[evcc-card] select_option failed:", e?.message || e);
       if (!btn.isConnected) return;
-      btn.classList.remove("active");
-      if (was?.isConnected) was.classList.add("active");
+      setPressed(btn, "active", false);
+      if (was?.isConnected) setPressed(was, "active", true);
     });
     return call;
   },

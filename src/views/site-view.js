@@ -326,7 +326,7 @@ export const siteView = {
         <div class="lp-header">
           <span class="lp-name">${escHtml(this._config.title || this._t("overview"))}</span>
         </div>
-        <div class="flow-wrap-clickable" role="button" tabindex="0" data-action="toggle-site"
+        <div class="flow-wrap-clickable" role="button" tabindex="0" aria-expanded="${!!siteExpanded}" data-action="toggle-site"
              title="${siteExpanded ? this._t("siteCollapse") : this._t("siteExpand")}">
           ${flowBar}
         </div>

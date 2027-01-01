@@ -2353,6 +2353,38 @@ def a11y(browser, port, t):
     done(page)
 
 
+def pressed_state(browser, port, t):
+    """aria-pressed and aria-expanded say what the card draws."""
+    t.group("accessibility - pressed and expanded")
+    wrong = lambda page: page.evaluate("""() => { const out = [], r = window.__card.shadowRoot;
+      for (const e of r.querySelectorAll(".compact-tab, .mode-btn, .pill-btn, .phase-btn, .stats-period-tab, .toggle, .boost-activate-btn, .current-toggle-btn")) {
+        const on = e.classList.contains("active") || e.classList.contains("on"), a = e.getAttribute(e.matches(".current-toggle-btn") ? "aria-expanded" : "aria-pressed");
+        if (a !== String(on)) out.push([e.className, a]); }
+      for (const e of r.querySelectorAll('[data-action="toggle-site"]')) if (e.getAttribute("aria-expanded") !== String(r.querySelector(".site-table").style.display !== "none")) out.push([e.className]);
+      return out; }""")
+    for cfg, clicks, kw in (({"mode": "loadpoint", "loadpoint": "openwb"}, [".current-toggle-btn", ".mode-btn:not(.active)", ".phase-btn:not(.active)", ".boost-activate-btn", ".ac-btn:not(.active)", ".current-toggle-btn"], {"set": {"select.evcc_openwb_battery_boost_limit": "80"}}),
+                            ({"mode": "compact", "loadpoint": "openwb"}, [".compact-tab:not(.active)", ".smart-cost-chip"], {"set": {"number.evcc_openwb_smart_cost_limit": "0.2"}}),
+                            ({"mode": "stats"}, [".stats-period-tab:not(.active)"], {}), ({"mode": "plan", "loadpoint": "openwb"}, [".toggle"], {}), ({"mode": "repeatplan", "vehicle": "ex30"}, [".toggle"], {}),
+                            ({"mode": "site"}, [".flow-wrap-clickable"], {}), ({"mode": "flow"}, [], {})):
+        page = new_page(browser, 480, 2600)
+        errors = open_card(page, port, config=cfg, **kw)
+        bad = [("start", wrong(page))]
+        for sel in clicks:
+            el = page.locator(in_card(sel)).first
+            if not el.count(): bad.append((sel, "missing")); continue
+            page.evaluate("s => window.__card.shadowRoot.querySelector(s).click()", sel); bad.append((sel, wrong(page)))
+            settle(page); bad.append((sel + " settled", wrong(page)))
+        if cfg["mode"] == "flow": page.evaluate("window.__card._toggleSite()"); bad.append(("toggle", wrong(page)))
+        t.check(not [b for b in bad if b[1]] and not errors, f"{cfg['mode']}: as drawn, at the start and after each click", json.dumps([b for b in bad if b[1]])[:300])
+        done(page)
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    page.evaluate("() => { const c = window.__card; c._setSelectOption = () => Promise.reject(new Error('no')); c.shadowRoot.querySelector('.mode-btn:not(.active)').click(); }")
+    page.wait_for_timeout(100)
+    t.check(not wrong(page) and page.locator(in_card('.mode-btn[aria-pressed="true"]')).count() == 1, "a failed write puts the mark back", str(wrong(page)))
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8238,7 +8270,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "a11y": a11y, "priority_keys": priority_keys, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "pressed": pressed_state, "a11y": a11y, "priority_keys": priority_keys, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

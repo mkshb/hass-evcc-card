@@ -195,7 +195,7 @@ export const planningView = {
     const contHtml     = contState ? `
       <div class="plan-row">
         <label>${this._t("planStrategyContinuous")}</label>
-        <button class="toggle ${contOn ? "on" : ""}" aria-label="${escAttr(this._t("planStrategyContinuous"))}"
+        <button class="toggle ${contOn ? "on" : ""}" aria-pressed="${contOn}" aria-label="${escAttr(this._t("planStrategyContinuous"))}"
                 data-entity="${contEntityId}"
                 data-domain="switch"
                 data-on="${contOn}"
@@ -745,7 +745,7 @@ export const planningView = {
               <span class="rplan-field"><span class="rplan-label">${this._t("departure")}</span><span class="rplan-value">${time}</span></span>
               <span class="rplan-field"><span class="rplan-label">${this._t("targetSoc")}</span><span class="rplan-value">${soc}</span></span>
             </div>
-            <button class="toggle ${p.active ? "on" : ""}" aria-label="${escAttr([(p.weekdays || []).map(d => this._t("weekday" + d)).join(", "), time, soc].filter(Boolean).join(", "))}"
+            <button class="toggle ${p.active ? "on" : ""}" aria-pressed="${!!p.active}" aria-label="${escAttr([(p.weekdays || []).map(d => this._t("weekday" + d)).join(", "), time, soc].filter(Boolean).join(", "))}"
                     data-entity="${p.entityId}"
                     data-domain="switch"
                     data-on="${p.active}">

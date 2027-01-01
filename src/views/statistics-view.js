@@ -296,7 +296,7 @@ export const statisticsView = {
   // listener reads; a single option needs no switch and renders nothing.
   _renderStatsTabs(attr, cur, defs) {
     if (defs.length < 2) return "";
-    const btns = defs.map(d => `<button class="stats-period-tab${d.key === cur ? " active" : ""}" data-${attr}="${d.key}">${this._t(d.tKey)}</button>`).join("");
+    const btns = defs.map(d => `<button class="stats-period-tab${d.key === cur ? " active" : ""}" aria-pressed="${d.key === cur}" data-${attr}="${d.key}">${this._t(d.tKey)}</button>`).join("");
     return `<div class="stats-period-tabs stats-period-tabs--small">${btns}</div>`;
   },
 
@@ -310,7 +310,7 @@ export const statisticsView = {
       { key: "total", tKey: "statsPeriodTotal" },
     ];
     const btns = defs.map(d =>
-      `<button class="stats-period-tab${d.key === cur ? " active" : ""}" data-scope="${d.key}">${this._t(d.tKey)}</button>`
+      `<button class="stats-period-tab${d.key === cur ? " active" : ""}" aria-pressed="${d.key === cur}" data-scope="${d.key}">${this._t(d.tKey)}</button>`
     ).join("");
     return `<div class="stats-scope">${btns}</div>`;
   },
@@ -562,7 +562,7 @@ export const statisticsView = {
     if (!this._statsHeatingOn() || !this._statsChargingOn()) return "";
     const cur = this._statsKindCur();
     const btns = [{ key: "charging", tKey: "statsKindCharging" }, { key: "heating", tKey: "statsKindHeating" }]
-      .map(d => `<button class="stats-period-tab${d.key === cur ? " active" : ""}" data-stats-kind="${d.key}">${this._t(d.tKey)}</button>`).join("");
+      .map(d => `<button class="stats-period-tab${d.key === cur ? " active" : ""}" aria-pressed="${d.key === cur}" data-stats-kind="${d.key}">${this._t(d.tKey)}</button>`).join("");
     return `<div class="stats-scope stats-kind">${btns}</div>`;
   },
 

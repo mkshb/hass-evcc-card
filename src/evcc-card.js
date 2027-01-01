@@ -489,6 +489,7 @@ export class EvccCard extends HTMLElement {
     if (wrap) {
       wrap.title = !wasExpanded ? this._t("siteCollapse") : this._t("siteExpand");
     }
+    root?.querySelector('[data-action="toggle-site"]')?.setAttribute("aria-expanded", String(!wasExpanded));
     const chevronPath = root?.querySelector(".sankey-center-chevron path");
     if (chevronPath) chevronPath.setAttribute("d", !wasExpanded
       ? "M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"

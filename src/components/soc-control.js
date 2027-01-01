@@ -72,7 +72,7 @@ export const socControl = {
         "3-phasig": "3", "3": "3",
       };
       const buttons = options.map(opt => `
-        <button class="phase-btn ${opt === current ? "active" : ""}" aria-label="${escAttr(`${this._t("phases")}: ${PHASE_LABELS[opt] ?? opt}`)}"
+        <button class="phase-btn ${opt === current ? "active" : ""}" aria-pressed="${opt === current}" aria-label="${escAttr(`${this._t("phases")}: ${PHASE_LABELS[opt] ?? opt}`)}"
                 data-entity="${entityId}" data-value="${escAttr(opt)}">
           ${PHASE_LABELS[opt] ?? escHtml(opt)}
         </button>`).join("");
@@ -94,7 +94,7 @@ export const socControl = {
       <div class="current-block" data-lp-current="${escAttr(lpName)}">
         <div class="block-title-row">
           <span class="block-title">${this._t("chargeSettings")}</span>
-          <button class="current-toggle-btn ${expanded ? "active" : ""}"
+          <button class="current-toggle-btn ${expanded ? "active" : ""}" aria-expanded="${!!expanded}"
                   data-lp-current-toggle="${escAttr(lpName)}"
                   title="${expanded ? this._t("hideSettings") : this._t("showSettings")}">
             ${gearIcon}
