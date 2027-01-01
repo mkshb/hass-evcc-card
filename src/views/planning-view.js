@@ -799,11 +799,13 @@ export const planningView = {
         </div>`;
   },
 
-  // Tells every card on the page that a plan was saved or deleted (each one
-  // resets its block for the loadpoint). A card Lovelace took off the page
+  // Tells every card on the page that a plan was saved or deleted: each one of
+  // the same installation (`entryId`) resets its block for the loadpoint, as
+  // two can have a loadpoint of the same name. A card Lovelace took off the page
   // meanwhile listens to nothing (disconnectedCallback): it applies the reset
   // to itself, and renders it when it comes back.
-  _planReset(detail) {
+  _planReset(fields) {
+    const detail = { ...fields, entryId: this._entryId };
     window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail }));
     if (this.isConnected) return;
     this._onPlanReset({ detail });

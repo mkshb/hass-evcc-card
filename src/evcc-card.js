@@ -94,6 +94,7 @@ export class EvccCard extends HTMLElement {
     // this page, kept while ha-evcc's plan_energy sensor is off (#207).
     this._planEnergySent = {};
     this._onPlanReset = (e) => {
+      if (e.detail?.entryId && this._entryId && e.detail.entryId !== this._entryId) return;
       const lpName = e.detail?.lpName;
       if (lpName && e.detail && "energy" in e.detail) {
         if (e.detail.energy > 0) this._planEnergySent[lpName] = e.detail.energy;

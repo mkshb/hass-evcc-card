@@ -1934,6 +1934,27 @@ def boost_slider(browser, port, t):
         done(page)
 
 
+def plan_instances(browser, port, t):
+    """Two installations can each have a charge point called openwb."""
+    t.group("plan - a reset stays within its installation")
+    page = new_page(browser, 480, 2400)
+    errors = open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, second={"prefix": "evcc2_"})
+    got = page.evaluate("""async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms)), add = cfg => { const c = document.createElement("evcc-card");
+        c.setConfig({ mode: "plan", loadpoint: "openwb", ...cfg }); c.hass = window.__hass; document.body.appendChild(c); return c; };
+      const me = window.__card, twin = add({}), other = add({ prefix: "evcc2_" }); await wait(900);
+      const edit = () => { for (const c of [me, twin, other]) Object.assign(c._planState.openwb, { soc: 35, dirty: true }); };
+      const seen = () => [me, twin, other].map(c => c._planState.openwb.dirty);
+      edit(); me._planReset({ lpName: "openwb", energy: null }); const mine = seen();
+      edit(); other._planReset({ lpName: "openwb", energy: null }); const theirs = seen();
+      const out = { mine, theirs, entries: [me._entryId, twin._entryId, other._entryId] };
+      twin.remove(); other.remove(); return out; }""")
+    t.check(got["entries"][0] == got["entries"][1] != got["entries"][2], "three cards, two installations", json.dumps(got["entries"]))
+    t.check(got["mine"] == [False, False, True] and got["theirs"] == [True, True, False], "only the cards of the installation follow", json.dumps(got))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7819,7 +7840,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
