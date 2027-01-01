@@ -1973,6 +1973,30 @@ def band_now(browser, port, t):
         done(page)
 
 
+def reading_line(browser, port, t):
+    """A reading line left at now has to move on with the clock."""
+    t.group("charts - the reading line follows now")
+    pick = {"battery":   ("batt", "c._battSelect(c._battTimeAt(c.shadowRoot.querySelector('.batt-chart'), x('batt-chart', c._battLast.x(c._battLast.win.now OFF), c._battLast.W)))", "c._battSelected(c._battLast.win)", "c._battLast.win.now", 6 * 3600),
+            "optimizer": ("opt",  "c._optSelect(c._optNow(c._optLast.m) OFF)", "c._optLast.sel", "c._optNow(c._optLast.m)", 4),
+            "forecast":  ("fc",   "c._fcSelect(0 OFF)", "c._fcLast.sel", "0", 4)}
+    for mode, (_, sel, at, now, off) in pick.items():
+        for where in ("now", "later"):
+            page = new_page(browser, 480, 1600)
+            start = datetime.datetime.fromisoformat(OPT_TIME)
+            page.clock.set_fixed_time(start)
+            errors = open_card(page, port, mode=mode, **({"battery_ext": True, "optimizer": True} if mode == "battery" else {"optimizer": "plan"} if mode == "optimizer" else {}))
+            js = lambda e: page.evaluate("() => { const c = window.__card; const x = (cls, px, W) => { const r = c.shadowRoot.querySelector('.' + cls).getBoundingClientRect(); return r.left + px / W * r.width; }; return " + e + "; }")
+            js(sel.replace("OFF", "" if where == "now" else f"+ {off * 1000 if mode == 'battery' else off}"))
+            when = lambda: js(at if mode == "battery" else f"({at} ?? 0, c._{_}Last.m.ts[{at}])")
+            first = when()
+            page.clock.set_fixed_time(start + datetime.timedelta(minutes=35))
+            js("(c._lastRenderKey = null, c._render(), null)"); settle(page)
+            is_now = js(f"{at} === {now}")
+            if where == "now": t.check(is_now and when() > first and not errors, f"{mode}: picked at now, 35 minutes later it stands at the new now", f"{first} {when()}")
+            else: t.check(not is_now and when() == first and not errors, f"{mode}: picked at another time it stays there", f"{first} {when()}")
+            done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7858,7 +7882,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

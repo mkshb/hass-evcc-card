@@ -682,7 +682,8 @@ export const batteryView = {
     if (!last || t == null) return;
     const { win } = last;
     t = Math.max(win.start, Math.min(win.end, t));
-    this._battSel = t;
+    // Picked at now, the line follows now: nothing picked (_battSelected).
+    this._battSel = t === win.now ? null : t;
     const cur  = this._battCursor(t);
     const root = this.shadowRoot;
     const line = root.querySelector(".batt-cursor");

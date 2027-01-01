@@ -367,6 +367,10 @@ export const optimizerView = {
     return now >= page.a && now <= page.b ? now : page.a;
   },
 
+  // What is kept of a picked slot: its time, or nothing for the running one,
+  // as the selection then follows now (_optSelected).
+  _optPick(m, k) { return k === this._optNow(m) ? null : m.ts[k]; },
+
   // ── Header and summary ─────────────────────────────────────────────────
 
   _optClock(t) {
@@ -795,7 +799,7 @@ export const optimizerView = {
     if (!last || k == null) return;
     const { m, page } = last;
     k = Math.max(page.a, Math.min(page.b, k));
-    this._optSel = m.ts[k];
+    this._optSel = this._optPick(m, k);
     last.sel = k;
     const root = this.shadowRoot;
     const t0 = m.ts[page.a], t1 = m.end(page.b), { ML, CW } = last.g;
@@ -875,7 +879,7 @@ export const optimizerView = {
         const k = Number(btn.dataset.optK);
         const page = last.pages.find(p => k >= p.a && k <= p.b);
         if (page) this._optPageDay = page.day;
-        this._optSel = last.m.ts[k];
+        this._optSel = this._optPick(last.m, k);
         this._optView = "chart";
         rememberView(this._getPrefix(), "chart");
         this._render();
