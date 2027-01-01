@@ -7539,7 +7539,7 @@ GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "sta
 # The groups that take longest go to the workers first, so the run is not left
 # waiting for one of them at the end. Measured on the full run; a group missing
 # here simply queues after these.
-SLOW_FIRST = ["locales", "stats_period", "hints", "render", "interaction", "contracts", "discovery", "disabled", "tariff"]
+SLOW_FIRST = ["battery", "contracts", "priority", "editor", "plan", "interaction", "hints", "vehicle", "render", "disabled"]
 
 _worker = {}
 
