@@ -16,10 +16,20 @@ export const CHAR = 0.6;
 // --ha-card-border-width) on each side.
 const FALLBACK_W = 400, CARD_INSET = 2 * 16 + 2 * 1;
 
+// The `size` option as the stylesheet scales it (styles.js); without the option
+// the scale depends on the page around the card and is read from it.
+const ZOOM = { small: 1, medium: 1.15, large: 1.3 };
+
 export const chartPx = {
   // The width chart `key` is drawn in.
   _chartW(key) {
-    return this._chartWidths?.[key] || (this.offsetWidth > 100 ? this.offsetWidth - CARD_INSET : FALLBACK_W);
+    return this._chartWidths?.[key] || (this.offsetWidth > 100 ? Math.round(this.offsetWidth / this._zoom()) - CARD_INSET : FALLBACK_W);
+  },
+
+  // What the card is scaled by: a chart inside is drawn in unscaled pixels.
+  _zoom() {
+    const wrap = this._config.size ? null : this.shadowRoot.querySelector(".evcc-scale-wrap");
+    return ZOOM[this._config.size] ?? ((wrap && parseFloat(getComputedStyle(wrap).zoom)) || 1);
   },
 
   // The left margin for axis labels of up to `chars` characters.

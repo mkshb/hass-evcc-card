@@ -1854,6 +1854,25 @@ def select_hold(browser, port, t):
     done(page)
 
 
+def chart_first_width(browser, port, t):
+    """A chart is drawn in its width on screen from the first render on, also scaled."""
+    t.group("charts - the first drawing in a scaled card")
+    for size in (None, "small", "medium", "large"):
+        for mode in ("battery", "forecast", "optimizer"):
+            page = new_page(browser, 700, 1400)
+            if mode == "optimizer": page.clock.set_fixed_time(OPT_TIME)
+            errors = open_card(page, port, config={"mode": mode}, **({"optimizer": "plan"} if mode == "optimizer" else {}))
+            got = page.evaluate("""async config => { const c = document.createElement("evcc-card"); const w = [];
+              const own = c._chartW; c._chartW = function (key) { const v = own.call(this, key); w.push([key, v, !!this._chartWidths?.[key]]); return v; };
+              document.getElementById("host").style.width = "520px"; document.getElementById("host").appendChild(c);
+              c.setConfig(config); c.hass = window.__hass; await new Promise(r => setTimeout(r, 900));
+              const first = Object.fromEntries(w.filter(x => !x[2]).map(x => [x[0], x[1]]));
+              const out = { first, real: c._chartWidths ?? {} }; c.remove(); return out; }""", mode_config(mode, **({"size": size} if size else {})))
+            off = {k: (v, got["real"].get(k)) for k, v in got["first"].items() if k in got["real"] and abs(v - got["real"][k]) > 1}
+            t.check(got["real"] and not off and not errors, f"{mode}, size {size}: drawn once, in the width it has", json.dumps(got))
+            done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7739,7 +7758,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
