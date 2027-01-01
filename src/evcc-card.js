@@ -170,6 +170,15 @@ export class EvccCard extends HTMLElement {
     this._pendingRender = false;
     this._inputFocused  = null;
     this._closeSliderEdit();
+    // Nor does it get the pointerup of a drag: the row goes back to its place,
+    // and a slider to the state, as after a cancelled touch (_sliderCancelled).
+    // The target of a plan is the card's own state and stays as it was dragged.
+    if (this._priorityDragging) this._priorityDragEnd(null, true);
+    if (this._isDragging) {
+      this._isDragging = false;
+      for (const el of this.shadowRoot.querySelectorAll("input[type=range]")) delete el.__evccRendered;
+      this._renderMissed = true;
+    }
     // The WebSocket caches stay, like the capabilities and the entry id: a view
     // switch would otherwise show the footer, the forecast and the plan preview
     // as loading and fetch them again. _wsFetch refreshes sessions and forecast

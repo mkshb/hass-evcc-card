@@ -1757,6 +1757,41 @@ def renderkey(browser, port, t):
     done(page)
 
 
+def detach_mid_drag(browser, port, t):
+    """A card taken off the page in the middle of a drag never sees its end."""
+    t.group("lifecycle - detached while dragging")
+    MOVE = """async sel => { const c = window.__card, host = c.parentNode;
+      const el = c.shadowRoot.querySelector(sel);
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, pointerId: 1, button: 0, clientY: 10 }));
+      const held = c._inputBusy();
+      if (el.type === "range") { el.value = el.min; el.dispatchEvent(new Event("input")); }
+      host.removeChild(c); host.appendChild(c);
+      await new Promise(r => setTimeout(r, 400));
+      return { held, busy: c._inputBusy(), value: c.shadowRoot.querySelector(sel)?.value }; }"""
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    SOC = 'input[data-entity="number.evcc_openwb_limit_soc"]'
+    got = page.evaluate(MOVE, SOC)
+    t.check(got["held"] and not got["busy"] and got["value"] == "90" and not svc(page), "slider: free again, back on the state, nothing written", json.dumps(got))
+    page.evaluate("""() => { const c = window.__card, id = 'number.evcc_openwb_limit_soc';
+      const st = { ...window.__hass.states, [id]: { ...window.__hass.states[id], state: '70' } };
+      window.__hass.states = st; c.hass = { ...window.__hass, states: st }; }"""); settle(page)
+    t.check(page.locator(in_card(SOC)).input_value() == "70", "and it follows HA", page.locator(in_card(SOC)).input_value())
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+
+    page = new_page(browser, 480, 900)
+    errors = open_card(page, port, mode="priority")
+    rows = lambda: page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.priority-row')].map(r => r.dataset.lp)")
+    before = rows()
+    got = page.evaluate(MOVE, ".priority-handle")
+    left = page.evaluate("window.__card.shadowRoot.querySelectorAll('.priority-placeholder, .priority-dragging').length")
+    t.check(got["held"] and not got["busy"] and rows() == before and left == 0 and page.evaluate("!window.__card._priorityDraft"),
+            "priority: free again, the rows as they were, no draft", f"{json.dumps(got)} {before} {rows()} {left}")
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7625,7 +7660,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
