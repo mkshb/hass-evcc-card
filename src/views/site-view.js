@@ -67,7 +67,6 @@ export const siteView = {
     const battCKwh   = kwh(site.battery_return_energy);
     const battDKwh   = kwh(site.battery_energy);
 
-
     const segments = [
       { cls: "seg-pv",         pct: pvSelfPct,    label: fmtPow(pvSelfPow),    color: "var(--evcc-green)",  show: pvSelfPow > 0.05 },
       { cls: "seg-battd",      pct: battDPct,     label: fmtPow(battDischPow), color: "var(--evcc-orange)", show: battDischPow > 0.05 },

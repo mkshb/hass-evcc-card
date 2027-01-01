@@ -180,12 +180,12 @@ export const optimizerView = {
     return this._disabledWarnButton(() => this._siteNeededDisabled(site, true).filter(n => n.optimizer));
   },
 
-  // The card asks for the plan again while it is shown, as the plan changes
-  // without any entity the card reads changing with it.
   _optSwitchedOff(site) {
     return isLive(this._hass, site?.optimizer) && stateVal(this._hass, site.optimizer) === "off";
   },
 
+  // The card asks for the plan again while it is shown, as the plan changes
+  // without any entity the card reads changing with it.
   _optScheduleRefresh() {
     if (this._optRefreshTimer) return;
     this._optRefreshTimer = setTimeout(() => {
