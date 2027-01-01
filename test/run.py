@@ -1904,6 +1904,36 @@ def time_segments(browser, port, t):
         done(page)
 
 
+def boost_slider(browser, port, t):
+    """The battery boost slider writes what was chosen, once."""
+    t.group("slider - battery boost")
+    BOOST = "select.evcc_openwb_battery_boost_limit"
+    cfg   = {"mode": "loadpoint", "loadpoint": "openwb", "charge_current_settings": "expanded"}
+    page  = new_page(browser, 480, 1600)
+    errors = open_card(page, port, config=cfg, set={BOOST: "80"})
+    input_ = page.locator(in_card("input[data-boost-entity]"))
+    leave  = lambda: (page.evaluate("window.__card.shadowRoot.activeElement?.blur()"), page.wait_for_timeout(50))
+    input_.focus(); leave()
+    t.check(not svc(page), "focused and left: nothing is written", json.dumps(svc(page)))
+    box = input_.bounding_box()
+    page.mouse.click(box["x"] + box["width"] * .3, box["y"] + box["height"] / 2); leave()
+    t.check(len(svc(page)) == 1 and svc(page)[0]["service"] == "select_option", "a click on the track writes once", json.dumps(svc(page)))
+    settle(page); n = len(svc(page)); at = int(input_.input_value())
+    input_.focus(); page.keyboard.press("ArrowRight"); page.wait_for_timeout(50)
+    opt = lambda: int(svc(page)[-1]["data"]["option"])
+    t.check(len(svc(page)) == n + 1 and opt() > at, "an arrow key writes the next step", f"{at} -> {json.dumps(svc(page)[-1:])}")
+    page.keyboard.press("End"); page.keyboard.press("End"); leave()
+    t.check(len(svc(page)) == n + 2 and opt() == 100, "End writes the highest, once; a key that moves nothing and leaving write nothing", json.dumps(svc(page)[n:]))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+    for state, want in (("unavailable", "–"), ("unknown", "Aus"), ("0", "0 %"), ("60", "60 %")):
+        page = new_page(browser, 480, 1600)
+        open_card(page, port, config=cfg, set={BOOST: state})
+        got = page.locator(in_card("button.boost-val")).inner_text().strip()
+        t.check(got.startswith(want) and "NaN" not in page.evaluate("window.__card.shadowRoot.innerHTML"), f"{state} reads {want}", got)
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7789,7 +7819,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

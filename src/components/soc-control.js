@@ -476,6 +476,31 @@ export const socControl = {
     this._render();
   },
 
+  // A slider left in the middle of a drag: the drag is over, nothing is written.
+  _sliderLeft() {
+    if (!this._isDragging) return;
+    this._isDragging = false;
+    if (this._pendingRender) { this._pendingRender = false; this._render(); }
+  },
+
+  // Keyboard changes (arrows, Home/End, PageUp/Down) go through no pointerup.
+  // The value at the first keydown is the reference (key repeat fires keydown
+  // again, keyup once): a key that moved nothing, e.g. at a bound of the range,
+  // causes no write.
+  _sliderKeys(input, commit) {
+    const NAV_KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
+    let keyStart = null;
+    input.addEventListener("keydown", (e) => {
+      if (NAV_KEYS.includes(e.key) && keyStart === null) keyStart = input.value;
+    });
+    input.addEventListener("keyup", (e) => {
+      if (!NAV_KEYS.includes(e.key)) return;
+      const unchanged = keyStart !== null && keyStart === input.value;
+      keyStart = null;
+      if (!unchanged) commit();
+    });
+  },
+
   _boostCommit(input) {
     this._isDragging = false;
     const val      = parseInt(input.value, 10);
@@ -501,13 +526,15 @@ export const socControl = {
     const min      = pctOpts[0] ?? 0;
     const max      = pctOpts[pctOpts.length - 1] ?? 100;
     const step     = pctOpts.length > 1 ? (pctOpts[1] - pctOpts[0]) : 5;
-    const limitPct = (!current || current === "unknown") ? 100 : parseInt(current);
-    let   curPct   = limitPct;
+    // Not set is 100, off. Unavailable (evcc not reached) says nothing about it.
+    const known    = current !== "unavailable";
+    const limitPct = parseInt(current, 10);
+    let   curPct   = isNaN(limitPct) ? 100 : limitPct;
     if (this._boostPending && this._boostPending.entityId === limitId &&
         Date.now() - this._boostPending.ts < 2500) {
       curPct = this._boostPending.val;
     }
-    const label    = curPct === 100 ? this._t("toggleOff") : curPct === 0 ? `0 % (${this._t("fullDischarge")})` : `${curPct} %`;
+    const label    = !known ? "–" : curPct === 100 ? this._t("toggleOff") : curPct === 0 ? `0 % (${this._t("fullDischarge")})` : `${curPct} %`;
     return `
       <div class="slider-row">
         <label>${this._t("batteryBoost")}</label>
@@ -537,7 +564,8 @@ export const socControl = {
       });
       input.addEventListener("pointerup",  () => this._boostCommit(input));
       input.addEventListener("pointercancel", () => this._sliderCancelled(input));
-      input.addEventListener("blur",       () => this._boostCommit(input));
+      input.addEventListener("blur", () => this._sliderLeft());
+      this._sliderKeys(input, () => this._boostCommit(input));
     });
 
     // Direct input for battery boost: the range already carries the option
@@ -583,27 +611,8 @@ export const socControl = {
         if (this._pendingRender) { this._pendingRender = false; this._render(); }
       });
       input.addEventListener("pointercancel", () => this._sliderCancelled(input));
-      input.addEventListener("blur", () => {
-        if (this._isDragging) {
-          this._isDragging = false;
-          if (this._pendingRender) { this._pendingRender = false; this._render(); }
-        }
-      });
-      // Keyboard changes (arrows, Home/End, PageUp/Down) never went through
-      // pointerup, so they updated the label but were never written to HA.
-      // The value at the first keydown is the reference (key repeat fires
-      // keydown again, keyup once): a key that moved nothing, e.g. at a bound
-      // of the range, causes no write.
-      const NAV_KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
-      let keyStart = null;
-      input.addEventListener("keydown", (e) => {
-        if (NAV_KEYS.includes(e.key) && keyStart === null) keyStart = input.value;
-      });
-      input.addEventListener("keyup", (e) => {
-        if (!NAV_KEYS.includes(e.key)) return;
-        const unchanged = keyStart !== null && keyStart === input.value;
-        keyStart = null;
-        if (unchanged) return;
+      input.addEventListener("blur", () => this._sliderLeft());
+      this._sliderKeys(input, () => {
         const domain   = input.dataset.domain;
         const entityId = input.dataset.entity;
         this._sliderWrite(entityId, domain, domain === "select" ? this._sliderValueFor(input) : parseFloat(input.value));
