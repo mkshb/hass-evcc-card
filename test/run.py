@@ -4540,6 +4540,27 @@ def card_api(browser, port, t):
             json.dumps(pref))
     done(second)
 
+    # Without a prefix the card takes the first entry of the registry, so an
+    # entity of `evcc_` listed second has to name its installation too.
+    second = new_page(browser, 480, 900)
+    open_card(second, port, config={"mode": "loadpoint"}, second={"prefix": "evcc2_", "first": True})
+    named = second.evaluate("""async () => {
+      const fn  = window.customCards.find(c => c.type === "evcc-card").getEntitySuggestion;
+      const out = {};
+      for (const [key, id] of [["lp", "sensor.evcc_openwb_charge_power"], ["site", "sensor.evcc_grid_power"]]) {
+        const config = fn(window.__hass, id)[0].config;
+        const card = document.createElement("evcc-card");
+        card.setConfig(config); card.hass = window.__hass; document.body.appendChild(card);
+        await new Promise(r => setTimeout(r, 400));
+        out[key] = { prefix: config.prefix, shown: card._getPrefix(), entry: card._entryId };
+        card.remove();
+      }
+      return { ...out, plain: window.__card._getPrefix() };
+    }""")
+    t.check(named["plain"] == "evcc2_" and all(named[k]["prefix"] == "evcc_" and named[k]["shown"] == "evcc_" for k in ("lp", "site")),
+            "with two installations a suggestion for evcc_ names it, whichever the registry lists first", json.dumps(named))
+    done(second)
+
     # ha-evcc slugifies the config entry title into the prefix, so a two-word
     # title gives a prefix with an underscore of its own. Cut from the id alone,
     # "my_evcc_openwb_charge_power" would read as prefix "my_" plus loadpoint
