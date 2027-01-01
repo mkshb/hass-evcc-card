@@ -17,6 +17,22 @@ export function unitStr(hass, entityId) {
   return attr(hass, entityId, "unit_of_measurement") ?? "";
 }
 
+// A power in kW and an energy in kWh, whatever unit HA shows them in: a user can
+// pick another one per entity. null without a number, like numVal. A unit not
+// listed reads as what ha-evcc reports: W for a power, kWh for an energy.
+const KW  = { mW: 1e-6, W: 1e-3, kW: 1, MW: 1e3, GW: 1e6 };
+const KWH = { Wh: 1e-3, kWh: 1, MWh: 1e3, GWh: 1e6 };
+
+export function kwVal(hass, entityId) {
+  const v = numVal(hass, entityId);
+  return v === null ? null : v * (KW[unitStr(hass, entityId)] ?? KW.W);
+}
+
+export function kwhVal(hass, entityId) {
+  const v = numVal(hass, entityId);
+  return v === null ? null : v * (KWH[unitStr(hass, entityId)] ?? KWH.kWh);
+}
+
 export function displayUnit(hass, entityId) {
   const rawUnit = unitStr(hass, entityId);
   return rawUnit || (entityId.includes("soc") ? "%" : "");

@@ -30,6 +30,16 @@ function unsetToUndefined(v) {
   return v;
 }
 
+// Another vehicle means another device, other pictures and another mapping:
+// what was set belonged to the vehicle before it, so it goes from the config
+// about to be written, along with the lists of vehicles from before. Every
+// field that changes the vehicle calls this, whether its mode shows these
+// settings or not: they would come back unseen with the vehicle mode.
+function dropVehicleSettings(next) {
+  Object.assign(next, { vehicles: undefined, repeating_plan_vehicles: undefined, vehicle_device: undefined, vehicle_entities: undefined,
+    vehicle_image: undefined, vehicle_image_connected: undefined, vehicle_image_charging: undefined });
+}
+
 const MODE_DESC = {
   loadpoint:  "editorModeDescLoadpoint",
   compact:    "editorModeDescCompact",
@@ -105,6 +115,8 @@ const EDITOR_CSS = `
   .vehicle-media { margin-top: 6px; }
   .vehicle-media:empty { display: none; }
   .vehicle-media + .vehicle-image-row { margin-top: 6px; }
+  .vehicle-image-invalid { color: var(--error-color, #db4437); }
+  .vehicle-image-invalid:empty { display: none; }
   .vehicle-image-row { display: flex; align-items: center; gap: 4px; }
   .vehicle-image-row .ha-input { flex: 1; min-width: 0; }
   .vehicle-image-clear {
@@ -150,6 +162,7 @@ export class EvccCardEditor extends HTMLElement {
     this._disabled  = [];   // ha-evcc entities disabled in the registry
     this._enabling  = {};   // entity id -> outcome of enabling it here (disabled-entities.js)
     this._vehicleMapOpen = false;   // the entity mapping of the card's vehicle unfolded
+    this._vehicleImageDrafts = {};  // picture key -> what was typed there and not taken over
   }
 
   _t(key, replacements = {}) {
@@ -190,6 +203,7 @@ export class EvccCardEditor extends HTMLElement {
     this._config = { ...config };
     if (this.shadowRoot?.activeElement?.tagName === "INPUT") return;
     this._discoverLoadpoints();
+    if (this._renderHold) { this._renderHeld = true; return; }
     this._render();
   }
 
@@ -469,21 +483,42 @@ export class EvccCardEditor extends HTMLElement {
   // A picture of the card's vehicle (`key`: vehicle_image or one of the
   // pictures for a state): HA's media picker, and a text field underneath for
   // a path or an address (and to show what was picked). A set picture gets a
-  // button next to the field that removes it.
+  // button next to the field that removes it. An address the card would refuse
+  // stays in the field with a note under it, and the config keeps its picture.
   _vehicleImageField(key) {
     const remove  = this._t("editorVehicleImageRemove");
     const current = this._config[key] || "";
+    const draft   = this._vehicleImageDraft(key);
+    const id      = key.replace(/_/g, "-");
     return `
       <div class="vehicle-media" data-vehicle-media="${key}"></div>
       <div class="vehicle-image-row">
-        <input id="${key.replace(/_/g, "-")}" class="ha-input" type="text" data-vehicle-image="${key}"
-               value="${this._esc(current)}" placeholder="${this._esc(this._t("editorVehicleImagePlaceholder"))}">
+        <input id="${id}" class="ha-input" type="text" data-vehicle-image="${key}"
+               aria-describedby="${id}-invalid"${draft === null ? "" : ` aria-invalid="true"`}
+               value="${this._esc(draft ?? current)}" placeholder="${this._esc(this._t("editorVehicleImagePlaceholder"))}">
         <button type="button" class="vehicle-image-clear" data-vehicle-image-clear="${key}"
                 title="${this._esc(remove)}" aria-label="${this._esc(remove)}"${current ? "" : " hidden"}>${CLEAR_ICON}</button>
-      </div>`;
+      </div>
+      <div class="hint vehicle-image-invalid" id="${id}-invalid" role="status">${draft === null ? "" : this._esc(this._t("editorVehicleImageInvalid"))}</div>`;
+  }
+
+  // What was typed for a picture and not taken over, or null. It belongs to the
+  // vehicle and the picture it was typed over: once either is another one, from
+  // the form or from the YAML, it is gone.
+  _vehicleImageDraft(key) {
+    const draft = this._vehicleImageDrafts[key];
+    if (!draft) return null;
+    if (draft.owner === this._vehicleImageOwner() && draft.over === this._config[key]) return draft.text;
+    delete this._vehicleImageDrafts[key];
+    return null;
+  }
+
+  _vehicleImageOwner() {
+    return `${this._getPrefix()}|${(vehicleSlug(this._config) || "").toLowerCase()}`;
   }
 
   _setVehicleImage(key, value) {
+    delete this._vehicleImageDrafts[key];
     this._config = { ...this._config, [key]: value || undefined };
     this._fire();
   }
@@ -549,7 +584,6 @@ export class EvccCardEditor extends HTMLElement {
     const flag = (name, extra = {}) =>
       ({ name, schema: { name, selector: { boolean: {} } }, value: c[name] === true, ...extra });
 
-    const showLoadpoints    = ["loadpoint", "compact", "plan", "priority"].includes(mode);
     const single            = SINGLE_LOADPOINT_MODES.includes(mode);
     const showNoPlan        = ["loadpoint", "compact"].includes(mode);
     const showChargeCurrent = ["loadpoint", "compact"].includes(mode);
@@ -590,10 +624,9 @@ export class EvccCardEditor extends HTMLElement {
         label: this._t("editorInstanceLabel"), helper: this._t("editorInstanceHint"),
         write: v => (this._instances.length > 0 && v === this._instances[0].prefix) ? undefined : v,
         after: next => {
-          Object.assign(next, { loadpoint: undefined, loadpoints: undefined, no_plan: undefined, no_pv: undefined, repeating_plan_vehicles: undefined,
-            stats_exclude_loadpoints: undefined,
-            vehicle: undefined, vehicles: undefined, vehicle_device: undefined, vehicle_image: undefined,
-            vehicle_image_connected: undefined, vehicle_image_charging: undefined, vehicle_entities: undefined });
+          Object.assign(next, { loadpoint: undefined, loadpoints: undefined, no_plan: undefined, no_pv: undefined,
+            stats_exclude_loadpoints: undefined, vehicle: undefined });
+          dropVehicleSettings(next);
         },
       }));
     }
@@ -619,9 +652,11 @@ export class EvccCardEditor extends HTMLElement {
 
     // One loadpoint per card in the loadpoint, compact and plan modes, picked
     // like the vehicle: with a single loadpoint the card takes it by itself
-    // and the first option says so, with several one has to be picked.
+    // and the first option says so, with several one has to be picked. A list
+    // of several from before selects none of them: the card refuses it, and a
+    // name shown as picked could not be picked to replace it.
     if (single && lps.length) {
-      const value = c.loadpoint ?? (filter ? filter[0] : UNSET);
+      const value = filter?.length === 1 ? filter[0] : UNSET;
       fields.push(pick("loadpoint", [
         opt(UNSET, lps.length === 1 ? this._t("editorLoadpointAuto", { val: lps[0] }) : this._t("editorLoadpointPick")),
         ...lps.map(lp => opt(lp, lp)),
@@ -631,7 +666,7 @@ export class EvccCardEditor extends HTMLElement {
         helper: oneLp ? this._t("editorLoadpointHint") : undefined,
         after: next => { next.loadpoints = undefined; this._fitLoadpoints(next); },
       }));
-    } else if (showLoadpoints && lps.length) {
+    } else if (mode === "priority" && lps.length) {
       // A `loadpoint` from YAML is the list of one it stands for: shown in the
       // list and dropped once the list is written, as the card takes only one
       // of the two.
@@ -639,11 +674,13 @@ export class EvccCardEditor extends HTMLElement {
         { label: this._t("editorShowLoadpointsTitle"), helper: this._t("editorShowLoadpointsHint"),
           after: next => { next.loadpoint = undefined; } }));
     }
-    // A card for one loadpoint has no other to hide it among, unless evcc has
-    // disabled that one: hiding it then empties the card.
-    const oneOff = oneLp && this._hass && isLoadpointDisabled(this._hass,
-      { disabled_in_config: `binary_sensor.${this._getPrefix()}${oneLp}_disabled_in_config` });
-    if (showLoadpoints && !(single && oneLp && !oneOff)) {
+    // How to treat a loadpoint evcc has disabled matters only where the card
+    // would draw it: in the loadpoint and compact modes, when the one picked, or
+    // with none picked every one, is disabled. Otherwise the card takes one that
+    // is enabled, and the plan and priority modes leave out disabled ones
+    // whatever this says. A value set before stays in the config.
+    const lpOff = lp => isLoadpointDisabled(this._hass, { disabled_in_config: `binary_sensor.${this._getPrefix()}${lp}_disabled_in_config` });
+    if (["loadpoint", "compact"].includes(mode) && this._hass && shown.length && shown.every(lpOff)) {
       fields.push(pick("disabled_loadpoints", [
         tOpt(UNSET,  "editorDisabledLoadpointsHide"),
         tOpt("dim",  "editorDisabledLoadpointsDim"),
@@ -653,13 +690,13 @@ export class EvccCardEditor extends HTMLElement {
     }
 
     // One vehicle per repeatplan card, picked like the loadpoint above.
-    // Compared without case, as the card does.
+    // Compared without case, as the card does; a list of several selects none.
     const rplanSlugs = mode === "repeatplan" ? this._availableVehicleSlugs : [];
     if (rplanSlugs.length) {
       const title  = slug => String(slug).replace(/_/g, " ").replace(/\b\w/g, ch => ch.toUpperCase());
       const known  = v => rplanSlugs.find(s => s.toLowerCase() === String(v).toLowerCase()) ?? String(v);
       const list   = repeatPlanFilter(c);
-      const value  = c.vehicle ? known(c.vehicle) : (list ? known(list[0]) : UNSET);
+      const value  = list?.length === 1 ? known(list[0]) : UNSET;
       fields.push(pick("vehicle", [
         opt(UNSET, rplanSlugs.length === 1 ? this._t("editorVehicleAuto", { val: title(rplanSlugs[0]) }) : this._t("editorVehiclePick")),
         ...rplanSlugs.map(slug => opt(slug, title(slug))),
@@ -667,15 +704,14 @@ export class EvccCardEditor extends HTMLElement {
       ], value, {
         label: this._t("editorVehicleTitle"),
         helper: (list || rplanSlugs).length === 1 ? this._t("editorRepeatPlanVehicleHint") : undefined,
-        after: next => { next.repeating_plan_vehicles = undefined; },
+        after: dropVehicleSettings,
       }));
     }
 
     // The vehicle this card is for. One card shows one vehicle, so this is a
     // plain choice: with a single vehicle in the installation the card takes it
     // by itself and the first option says so, with several one has to be
-    // picked. Another vehicle means another device, another picture and another
-    // mapping: what was set belonged to the vehicle before it, so it goes.
+    // picked.
     const vehicles = mode === "vehicle" && this._hass ? discoverVehicles(this._hass, this._getPrefix()) : {};
     const vSlugs   = Object.keys(vehicles).sort();
     if (vSlugs.length) {
@@ -690,8 +726,7 @@ export class EvccCardEditor extends HTMLElement {
         ...(value !== UNSET && !vSlugs.includes(value) ? [opt(value, value)] : []),
       ], value, {
         label: this._t("editorVehicleTitle"), helper: this._t("editorVehicleHint"),
-        after: next => Object.assign(next, { vehicles: undefined, repeating_plan_vehicles: undefined, vehicle_device: undefined,
-          vehicle_image: undefined, vehicle_image_connected: undefined, vehicle_image_charging: undefined, vehicle_entities: undefined }),
+        after: dropVehicleSettings,
       }));
       if (selectVehicle(vehicles, c)) fields.push(flag("vehicle_actions", { label: this._t("editorVehicleActions"), section: "content" }));
     }
@@ -937,7 +972,82 @@ export class EvccCardEditor extends HTMLElement {
     this._render();
   }
 
+  // Which control below the form has the focus, as something the next render
+  // can find again: these parts are built anew, and the focus would fall back
+  // to the top of the page. The data attributes name a control; HA's pickers
+  // and a panel's summary carry none and go by the element around them.
+  _focusMark() {
+    const el = this.shadowRoot.activeElement;
+    if (!el || !(this._slots.extra.contains(el) || this._slots.disabled.contains(el))) return null;
+    const data = node => [...node.attributes].filter(a => a.name.startsWith("data-"))
+      .map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
+    const own      = data(el);
+    const selector = own ? el.localName + own : `${data(el.parentElement)} > ${el.localName}`;
+    if (!own && !data(el.parentElement)) return null;
+    return { selector, image: el.dataset.vehicleImageClear, keyboard: el.matches(":focus-visible"),
+             func: [...this.shadowRoot.querySelectorAll("[data-vehicle-func-remove]")].indexOf(el) };
+  }
+
+  // Puts the focus back. A control that is gone hands it to its neighbour: a
+  // removed function to the next one in the list, the last one to the field
+  // that adds one, a removed picture to its text field. The latter only for
+  // the keyboard, a tap would bring up the one on the screen.
+  _restoreFocus(mark) {
+    clearTimeout(this._focusWait?.timer);
+    this._focusWait = null;
+    if (!mark) return;
+    const root   = this.shadowRoot;
+    const usable = el => el && !el.hidden && !el.disabled ? el : null;
+    let el = usable(root.querySelector(mark.selector));
+    if (!el && mark.func >= 0) {
+      const left = root.querySelectorAll("[data-vehicle-func-remove]");
+      el = left[Math.min(mark.func, left.length - 1)] || root.querySelector("[data-vehicle-func-add], [data-vehicle-func-pick] > ha-selector");
+    }
+    if (!el && mark.image && mark.keyboard) el = root.querySelector(`input[data-vehicle-image="${mark.image}"]`);
+    el?.focus({ preventScroll: true });
+    if (el?.localName === "ha-selector" && root.activeElement !== el) this._focusPicker(mark, el);
+  }
+
+  // HA's entity picker does not hand focus() on to its button, and that button
+  // comes only once the picker has drawn itself: look for it for a second, as
+  // long as the focus has not gone anywhere else. A render meanwhile starts
+  // over with the same mark (_render).
+  _focusPicker(mark, picker) {
+    const deepest = () => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; };
+    const inner = node => {
+      for (const el of node.shadowRoot?.children ?? []) {
+        for (const e of [el, ...el.querySelectorAll("*")]) {
+          if (e.matches("button, input, [tabindex='0']") && !e.disabled) return e;
+          const found = inner(e);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    const before = deepest(), wait = { mark, tries: 20 };
+    const look = () => {
+      if (!this.isConnected || deepest() !== before) { this._focusWait = null; return; }
+      inner(picker)?.focus({ preventScroll: true });
+      if (this.shadowRoot.activeElement === picker || !--wait.tries) { this._focusWait = null; return; }
+      wait.timer = setTimeout(look, 50);
+    };
+    this._focusWait = wait;
+    wait.timer = setTimeout(look, 0);
+  }
+
+  // A text field reports its change while the focus is on its way to the next
+  // control. HA hands the config back in that moment, and a render would take
+  // the target away, so setConfig leaves it until the focus has arrived.
+  _holdRender() {
+    if (this._renderHold) return;
+    this._renderHold = setTimeout(() => {
+      this._renderHold = null;
+      if (this._renderHeld) this._render();
+    }, 0);
+  }
+
   _render() {
+    this._renderHeld = false;   // this one shows what a held one would have
     const root = this.shadowRoot;
     if (!this._slots) {
       root.innerHTML = `
@@ -956,6 +1066,7 @@ export class EvccCardEditor extends HTMLElement {
     const mode = c.mode || "loadpoint";
     const disabledEntries = this._disabledEntries();
     this._disabledKey     = disabledEntries.map(e => e.id).join(",");
+    const focus = this._focusMark() ?? this._focusWait?.mark;
 
     this._slots.extra.innerHTML    = this._extraHtml(mode);
     this._slots.disabled.innerHTML = this._disabledHtml(disabledEntries);
@@ -972,6 +1083,7 @@ export class EvccCardEditor extends HTMLElement {
     }
 
     this._addListeners();
+    this._restoreFocus(focus);
   }
 
   // Everything below the form that HA's form cannot express: what is missing
@@ -1071,19 +1183,30 @@ export class EvccCardEditor extends HTMLElement {
     this.shadowRoot.querySelectorAll("input[data-vehicle-image]").forEach(inp => {
       const key   = inp.dataset.vehicleImage;
       const clear = this.shadowRoot.querySelector(`[data-vehicle-image-clear="${key}"]`);
+      const note = this.shadowRoot.getElementById(inp.getAttribute("aria-describedby"));
+      const mark = (invalid) => {
+        if (invalid) inp.setAttribute("aria-invalid", "true"); else inp.removeAttribute("aria-invalid");
+        if (note) note.textContent = invalid ? this._t("editorVehicleImageInvalid") : "";
+      };
       const set = (value) => {
         this._setVehicleImage(key, value);
+        mark(false);
         if (clear) clear.hidden = !value;
         const picker = this.shadowRoot.querySelector(`[data-vehicle-media="${key}"] ha-selector`);
         if (picker && !isMediaSourceId(value)) picker.value = undefined;
       };
       inp.addEventListener("change", () => {
         const val = inp.value.trim();
-        if (val && !isVehicleImage(val)) inp.value = "";
-        set(val && isVehicleImage(val) ? val : null);
+        if (val && !isVehicleImage(val)) {
+          this._vehicleImageDrafts[key] = { text: val, owner: this._vehicleImageOwner(), over: this._config[key] };
+          mark(true);
+          return;
+        }
+        this._holdRender();
+        set(val || null);
       });
       inp.addEventListener("input", () => {
-        if (!inp.value.trim() && this._config[key]) set(null);
+        if (!inp.value.trim() && (this._config[key] || this._vehicleImageDraft(key) !== null)) set(null);
       });
     });
     this.shadowRoot.querySelectorAll("[data-vehicle-image-clear]").forEach(btn => {

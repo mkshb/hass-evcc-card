@@ -3,7 +3,7 @@
 // one, so this exercises the grouping directly, with a hand-built registry.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { detectIntegration, detectPrefix, featureKeyOf, locateEntity, installedPrefixes, selectLoadpoints, discoverEntities, disabledCardEntities, cardDisabledEntities } from "../../src/core/entity-discovery.js";
+import { detectIntegration, featureKeyOf, locateEntity, installedPrefixes, selectLoadpoints, discoverEntities, disabledCardEntities, cardDisabledEntities } from "../../src/core/entity-discovery.js";
 import { loadpointFilter, loadpointOption } from "../../src/core/constants.js";
 
 // A site entity carries the prefix (pv_power is a site feature, no loadpoint).
@@ -62,6 +62,22 @@ test("an entity renamed in HA is found by ha-evcc's unique_id", async () => {
   assert.equal(got.registry, true);
 });
 
+test("a renamed site entity does not pass its name off as the prefix", async () => {
+  const renamed = { entity_id: "sensor.haus_pv_power", unique_id: "evcc_intg.evcc_pv_power", platform: "evcc_intg", config_entry_id: "A" };
+  const got = await detectIntegration(hassWith([renamed, ...entry("evcc_", "A")]));
+  assert.deepEqual(got.instances, [{ prefix: "evcc_", entryId: "A" }]);
+});
+
+test("a named meter listed first does not either", async () => {
+  const meter = { entity_id: "sensor.evcc_garage_battery_soc", platform: "evcc_intg", config_entry_id: "A" };
+  assert.equal((await detectIntegration(hassWith([meter, ...entry("evcc_", "A")]))).prefix, "evcc_");
+});
+
+test("an installation renamed as a whole keeps the prefix it carries now", async () => {
+  const all = entry("evcc_", "A").map(e => ({ ...e, unique_id: "evcc_intg." + e.entity_id.split(".")[1], entity_id: e.entity_id.replace("evcc_", "haus_") }));
+  assert.equal((await detectIntegration(hassWith(all))).prefix, "haus_");
+});
+
 // --- two config entries ------------------------------------------------------
 
 const two = [...entry("evcc_", "A"), ...entry("evcc2_", "B")];
@@ -101,11 +117,6 @@ test("an entry whose entities carry no config_entry_id still yields a prefix", a
   const got = await detectIntegration(hassWith(orphan));
   assert.equal(got.prefix, "evcc_");
   assert.equal(got.entryId, null);
-});
-
-test("detectPrefix stays a thin wrapper returning only the prefix", async () => {
-  assert.equal(await detectPrefix(hassWith(entry("myevcc_", "A"))), "myevcc_");
-  assert.equal(await detectPrefix(hassWith([])), "evcc_");
 });
 
 // --- featureKeyOf ------------------------------------------------------------

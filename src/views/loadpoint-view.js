@@ -1,6 +1,6 @@
 import { SMART_MODE_ICON, CHARGE_MODES, loadpointOption } from "../core/constants.js";
 import { isLoadpointDisabled } from "../core/entity-discovery.js";
-import { stateVal, attr, unitStr, isOn, numVal } from "../utils/state.js";
+import { stateVal, attr, unitStr, isOn, numVal, kwhVal } from "../utils/state.js";
 import { fmtNum, fmtPrice, priceCurrency, fmtClock, fmtDuration, fmtRemainingDuration, evccDate, fmtCountdownFromISO, fmtCountdownFromTimestamp, socFillGradient, socTrackBg } from "../utils/format.js";
 import { escHtml, escAttr } from "../utils/html.js";
 
@@ -15,6 +15,12 @@ const ICON_LIMIT         = "M19.8 16V14.5C19.8 13.1 18.4 12 17 12S14.2 13.1 14.2
 const ICON_LIMIT_REACHED = "M16.75 21.16L14 18.16L15.16 17L16.75 18.59L20.34 15L21.5 16.41L16.75 21.16M12 18C12 14.69 14.69 12 18 12V5.33C18 4.6 17.4 4 16.67 4H15V2H9V4H7.33C6.6 4 6 4.6 6 5.33V20.67C6 21.4 6.6 22 7.33 22H13.54C12.58 20.94 12 19.54 12 18Z";
 const ICON_LIMIT_WARN    = "M13 14H11V8H13M13 18H11V16H13M16.7 4H15V2H9V4H7.3C6.6 4 6 4.6 6 5.3V20.6C6 21.4 6.6 22 7.3 22H16.6C17.3 22 17.9 21.4 17.9 20.7V5.3C18 4.6 17.4 4 16.7 4Z";
 const ICON_HEATER_LIMIT  = "M17.41 11.83L20.58 15L22 13.59L17.41 9L12.82 13.59L14.24 15L17.41 11.83M10 13V5C10 3.34 8.66 2 7 2S4 3.34 4 5V13C1.79 14.66 1.34 17.79 3 20S7.79 22.66 10 21 12.66 16.21 11 14C10.72 13.62 10.38 13.28 10 13M7 4C7.55 4 8 4.45 8 5V8H6V5C6 4.45 6.45 4 7 4Z";
+
+// Marks a button as on right away, ahead of the render that confirms it.
+function setPressed(btn, cls, on) {
+  btn.classList.toggle(cls, on);
+  btn.setAttribute("aria-pressed", String(on));
+}
 
 // Loadpoint and compact modes: header, mode selector, power row, vehicle and session info, toggles. Methods are mixed into EvccCard.prototype.
 export const loadpointView = {
@@ -44,7 +50,6 @@ export const loadpointView = {
         ${this._renderPowerRow(ents, charging)}
         ${this._renderSliders(ents)}
         ${this._renderCurrentBlock(ents, lpName)}
-        ${this._renderToggles(ents)}
         ${noPlan ? "" : this._renderPlanBlock(lpName, ents, false, { vehicleSelect: false })}
         ${this._renderSessionInfo(ents, charging)}
       </div>
@@ -73,7 +78,7 @@ export const loadpointView = {
     const tabBar = `
       <div class="compact-tabs">
         ${tabs.map((tab, i) => noPlan && tab.key === "tabPlan" ? "" : `
-          <button class="compact-tab ${activeTab === i ? "active" : ""}"
+          <button class="compact-tab ${activeTab === i ? "active" : ""}" aria-pressed="${activeTab === i}"
                   data-lp="${escAttr(lpName)}" data-tab="${i}">
             <span class="compact-tab-icon">${tab.icon}</span>
             <span class="compact-tab-label">${this._t(tab.key)}</span>
@@ -90,7 +95,6 @@ export const loadpointView = {
       `<div class="compact-panel" ${activeTab !== 1 ? 'hidden' : ''}>
         ${this._renderSliders(ents)}
         ${this._renderCurrentBlock(ents, lpName)}
-        ${this._renderToggles(ents)}
       </div>`,
       `<div class="compact-panel" ${activeTab !== 2 ? 'hidden' : ''}>
         ${noPlan ? "" : this._renderPlanBlock(lpName, ents, false, { vehicleSelect: false })}
@@ -154,10 +158,12 @@ export const loadpointView = {
     const sec = Math.round(parseFloat(rawState));
     if (isNaN(sec) || sec <= 0) return null;
     this._phaseTargets = this._phaseTargets || {};
-    const cached = this._phaseTargets[entityId];
-    if (!cached || cached.raw !== String(rawState)) {
+    const cached  = this._phaseTargets[entityId];
+    // The same number again is a new countdown once it had been another one.
+    const changed = this._hass.states[entityId]?.last_changed;
+    if (!cached || cached.raw !== String(rawState) || cached.changed !== changed) {
       this._phaseTargets[entityId] = {
-        raw: String(rawState),
+        raw: String(rawState), changed,
         iso: new Date(Date.now() + sec * 1000).toISOString(),
       };
     }
@@ -208,6 +214,9 @@ export const loadpointView = {
             ${flashIcon}
             <span data-countdown-target="${target}" data-countdown-label="${key}">${this._t(key, { val: cd })}</span>
           </div>`);
+      } else if (this._phaseTargets) {
+        // Over: the next one starts anew, also from the same number.
+        delete this._phaseTargets[ents.phase_remaining];
       }
     }
 
@@ -258,7 +267,7 @@ export const loadpointView = {
     const target = date(ents.effective_plan_time);
     if (active ? !end : !start || start.getTime() <= Date.now()) return "";
 
-    const lang    = this._config.language || this._hass?.language || "en";
+    const lang    = this._lang();
     // evcc's planTimeUnreachable: the projected end lies after the target time.
     // A minute of slack keeps rounding in evcc's projection from raising it.
     const overrun = end && target ? (end.getTime() - target.getTime()) / 1000 : 0;
@@ -373,7 +382,7 @@ export const loadpointView = {
     // Mirror evcc's Mode.vue: when PV is hidden (no solar configured) the modes
     // depend on whether a dynamic tariff is available (smartCostAvailable). The
     // ha-evcc integration exposes no such flag, so we proxy it via a valid
-    // tariff sensor value (same signal used by the smart-cost block below).
+    // tariff sensor value.
     // With a real 'smart' mode only the [Off, Now] case is left to do; before
     // that, 'pv' stands in for it.
     let hidden    = [];
@@ -407,7 +416,7 @@ export const loadpointView = {
         const tKey    = isSmart ? "modeSmart" : (heating && HEATING_LABELS[val]) || cfg.tKey;
         const label   = this._t(tKey);
         return `
-      <button class="mode-btn ${current === val ? "active" : ""}"
+      <button class="mode-btn ${current === val ? "active" : ""}" aria-pressed="${current === val}"
               data-entity="${ents.mode}" data-value="${val}">
         <span class="mode-icon">${icon}</span>
         <span class="mode-label">${label}</span>
@@ -438,7 +447,7 @@ export const loadpointView = {
       "once": this._t("alwaysChargeOnce"),
     };
     const buttons = options.map(opt => `
-        <button class="pill-btn ac-btn ${opt === current ? "active" : ""}"
+        <button class="pill-btn ac-btn ${opt === current ? "active" : ""}" aria-pressed="${opt === current}"
                 data-entity="${entityId}" data-value="${escAttr(opt)}">
           ${LABELS[opt] ?? escHtml(opt)}
         </button>`).join("");
@@ -509,7 +518,7 @@ export const loadpointView = {
     // without one draws no marker.
     const rangeV = socBased && ents.vehicle_range ? numVal(this._hass, ents.vehicle_range) : null;
     const range  = socBased && ents.vehicle_range ? (rangeV === null ? "–" : Math.round(rangeV)) : null;
-    const kwh     = id => { const v = id ? parseFloat(stateVal(this._hass, id)) : NaN; return v > 0 ? v : 0; };
+    const kwh     = id => Math.max(0, kwhVal(this._hass, id) ?? 0);
     const charged = socBased ? null : kwh(ents.charged_energy || ents.session_energy);
     const energyLimit = kwh(ents.limit_energy);
     const energyMax   = Math.max(kwh(ents.plan_energy), energyLimit, charged ?? 0);
@@ -526,10 +535,7 @@ export const loadpointView = {
     const smartUnit  = smartLimit !== null
       ? (attr(this._hass, ents.smart_cost_limit, "unit_of_measurement") ?? "") : "";
     const isCo2Chip  = smartUnit === "g/kWh";
-    const prefix     = this._getPrefix();
-    const tariffId   = isCo2Chip ? `sensor.${prefix}tariff_co2` : `sensor.${prefix}tariff_grid`;
-    const tariffVal  = parseFloat(this._hass.states[tariffId]?.state ?? "NaN");
-    const smartActive = smartLimit !== null && !isNaN(tariffVal) && tariffVal <= smartLimit;
+    const smartActive = this._smartCostActive(ents);
     const leafIcon   = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M17,8C8,10 5.9,16.17 3.82,21.34L5.71,22L6.66,19.7C7.14,19.87 7.64,20 8,20C19,20 22,3 22,3C21,5 14,5.25 9,6.25C4,7.25 2,11.5 2,13.5C2,15.5 3.75,17.25 3.75,17.25C7,8 17,8 17,8Z"/></svg>`;
     const euroIcon   = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="currentColor"><path d="M15,18.5C12.49,18.5 10.32,17.08 9.24,15H15V13H8.58C8.53,12.67 8.5,12.34 8.5,12C8.5,11.66 8.53,11.33 8.58,11H15V9H9.24C10.32,6.92 12.5,5.5 15,5.5C16.61,5.5 18.09,6.09 19.23,7.07L21,5.3C19.41,3.87 17.3,3 15,3C11.08,3 7.76,5.51 6.52,9H3V11H6.06C6.02,11.33 6,11.66 6,12C6,12.34 6.02,12.67 6.06,13H3V15H6.52C7.76,18.49 11.08,21 15,21C17.31,21 19.41,20.13 21,18.7L19.22,16.93C18.09,17.91 16.61,18.5 15,18.5Z"/></svg>`;
     const smartChip  = smartLimit !== null ? `
@@ -545,7 +551,7 @@ export const loadpointView = {
     const boostOn        = showBoostChip ? isOn(this._hass, ents.battery_boost) : false;
     const battPlusIcon   = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M16,20H8V14H10V12H8V6H16V20M14,4V2H10V4H8C6.89,4 6,4.89 6,6V20A2,2 0 0,0 8,22H16A2,2 0 0,0 18,20V6C18,4.89 17.11,4 16,4H14M11,9H13V11H15V13H13V15H11V13H9V11H11V9Z"/></svg>`;
     const boostChip      = showBoostChip ? `
-      <button class="boost-activate-btn ${boostOn ? "on" : ""}"
+      <button class="boost-activate-btn ${boostOn ? "on" : ""}" aria-pressed="${boostOn}"
               data-entity="${ents.battery_boost}"
               data-domain="switch"
               data-on="${boostOn}">
@@ -580,6 +586,14 @@ export const loadpointView = {
         ${smartChip ? `<div class="smart-cost-row">${smartChip}</div>` : ""}
       </div>
     `;
+  },
+
+  // Whether evcc charges below the smart cost limit right now. evcc says so
+  // itself: it compares with its planner tariff, which can be another one than
+  // the grid tariff HA shows. Without a limit there is nothing to be active.
+  _smartCostActive(ents) {
+    return numVal(this._hass, ents.smart_cost_limit) !== null
+      && !!ents.smart_cost_active && isOn(this._hass, ents.smart_cost_active);
   },
 
   _renderPowerRow(ents, charging) {
@@ -640,21 +654,14 @@ export const loadpointView = {
     const raw = unitStr(this._hass, entityId);
     const cur = priceCurrency(raw);
     if (cur === null) return isNaN(v) ? "" : `${v}${raw ? ` ${raw}` : ""}`;
-    return fmtPrice(v, cur, this._hass?.language, { unit });
+    return fmtPrice(v, cur, this._lang(), { unit });
   },
 
   _renderSessionInfo(ents, charging = false) {
     const hasAny = ents.session_energy || ents.session_price || ents.session_price_per_kwh || ents.session_co2_per_kwh || ents.session_solar_percentage;
     if (!hasAny) return "";
 
-    const fmtVal = (entityId, decimals = 2) => {
-      const v = parseFloat(stateVal(this._hass, entityId));
-      if (isNaN(v)) return "—";
-      const unit = unitStr(this._hass, entityId);
-      return `${v.toFixed(decimals)}${unit ? " " + escHtml(unit) : ""}`;
-    };
-
-    const energy      = ents.session_energy          ? (() => { const v = parseFloat(stateVal(this._hass, ents.session_energy)); return isNaN(v) ? "—" : `${v.toFixed(2)} kWh`; })() : null;
+    const energy      = ents.session_energy          ? (() => { const v = kwhVal(this._hass, ents.session_energy); return v === null ? "—" : `${v.toFixed(2)} kWh`; })() : null;
     const price       = ents.session_price           ? (() => { const v = parseFloat(stateVal(this._hass, ents.session_price)); const u = unitStr(this._hass, ents.session_price) || "€"; return isNaN(v) ? "—" : `${v.toFixed(2)} ${escHtml(u)}`; })() : null;
     const fmtPerKwh = (entityId, decimals) => {
       const v = parseFloat(stateVal(this._hass, entityId));
@@ -692,29 +699,6 @@ export const loadpointView = {
     const a = this._hass?.states[probe]?.attributes;
     if (!a) return false;
     return a.device_class === "temperature" || a.unit_of_measurement === "°C";
-  },
-
-  _renderToggles(ents) {
-    const TOGGLE_FEATURES = [];
-    const rows = TOGGLE_FEATURES
-      .filter(({ key }) => ents[key])
-      .map(({ key, label }) => {
-        const entityId = ents[key];
-        const on       = isOn(this._hass, entityId);
-        const domain   = entityId.split(".")[0];
-        return `
-          <div class="toggle-row">
-            <span>${label}</span>
-            <button class="toggle ${on ? "on" : ""}"
-                    data-entity="${entityId}"
-                    data-domain="${domain}"
-                    data-on="${on}">
-              ${on ? this._t("toggleOn") : this._t("toggleOff")}
-            </button>
-          </div>
-        `;
-      });
-    return rows.length ? `<div class="toggles">${rows.join("")}</div>` : "";
   },
 
   _renderEmpty(allLoadpoints = {}) {
@@ -804,6 +788,7 @@ export const loadpointView = {
           else body.setAttribute("hidden", "");
         }
         btn.classList.toggle("active", !expanded);
+        btn.setAttribute("aria-expanded", String(!expanded));
       });
     });
 
@@ -820,7 +805,7 @@ export const loadpointView = {
         if (body) body.removeAttribute("hidden");
         this._currentBlockExpanded[lpName] = true;
         const toggleBtn = block.querySelector("[data-lp-current-toggle]");
-        if (toggleBtn) toggleBtn.classList.add("active");
+        if (toggleBtn) { toggleBtn.classList.add("active"); toggleBtn.setAttribute("aria-expanded", "true"); }
         const section = block.querySelector(`[data-lp-smart-cost-section="${lpName}"]`);
         if (section) {
           section.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -853,7 +838,7 @@ export const loadpointView = {
         // By the tab's number, not its place: with `no_plan` the plan tab is
         // left out and the ones after it move up.
         block.querySelectorAll("button.compact-tab").forEach(b =>
-          b.classList.toggle("active", parseInt(b.dataset.tab) === tabIdx));
+          setPressed(b, "active", parseInt(b.dataset.tab) === tabIdx));
         block.querySelectorAll(".compact-panel").forEach((p, i) =>
           i === tabIdx ? p.removeAttribute("hidden") : p.setAttribute("hidden", ""));
       });
@@ -863,7 +848,7 @@ export const loadpointView = {
       btn.addEventListener("click", () => {
         const on = btn.dataset.on === "true";
         this._toggleEntity("switch", btn.dataset.entity, on);
-        btn.classList.toggle("on", !on);
+        setPressed(btn, "on", !on);
         btn.dataset.on = String(!on);
       });
     });
@@ -882,7 +867,7 @@ export const loadpointView = {
         const on     = btn.dataset.on === "true";
         const domain = btn.dataset.domain;
         this._toggleEntity(domain, btn.dataset.entity, on);
-        btn.classList.toggle("on", !on);
+        setPressed(btn, "on", !on);
         btn.dataset.on = String(!on);
         if (btn.dataset.lp) this._requestPlanPreview(btn.dataset.lp);
       });
@@ -908,15 +893,14 @@ export const loadpointView = {
     const group = btn.closest(groupSel);
     const was   = group?.querySelector(`${buttonSel}.active`);
     if (group) {
-      group.querySelectorAll(buttonSel).forEach(b => b.classList.remove("active"));
-      btn.classList.add("active");
+      group.querySelectorAll(buttonSel).forEach(b => setPressed(b, "active", b === btn));
     }
     const call = this._setSelectOption(btn.dataset.entity, btn.dataset.value);
     call?.catch?.((e) => {
       console.warn("[evcc-card] select_option failed:", e?.message || e);
       if (!btn.isConnected) return;
-      btn.classList.remove("active");
-      if (was?.isConnected) was.classList.add("active");
+      setPressed(btn, "active", false);
+      if (was?.isConnected) setPressed(was, "active", true);
     });
     return call;
   },

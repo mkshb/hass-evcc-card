@@ -1,4 +1,4 @@
-import { HIDEABLE_SETTINGS, loadpointOption } from "../core/constants.js";
+import { loadpointOption } from "../core/constants.js";
 import { featureKeyOf } from "../core/entity-discovery.js";
 import { stateVal, attr, displayUnit, unitStr, isOn, isLive } from "../utils/state.js";
 import { stepDecimals, fmtNum, fmtPrice, priceCurrency, priceScale } from "../utils/format.js";
@@ -72,7 +72,7 @@ export const socControl = {
         "3-phasig": "3", "3": "3",
       };
       const buttons = options.map(opt => `
-        <button class="phase-btn ${opt === current ? "active" : ""}"
+        <button class="phase-btn ${opt === current ? "active" : ""}" aria-pressed="${opt === current}" aria-label="${escAttr(`${this._t("phases")}: ${PHASE_LABELS[opt] ?? opt}`)}"
                 data-entity="${entityId}" data-value="${escAttr(opt)}">
           ${PHASE_LABELS[opt] ?? escHtml(opt)}
         </button>`).join("");
@@ -94,7 +94,7 @@ export const socControl = {
       <div class="current-block" data-lp-current="${escAttr(lpName)}">
         <div class="block-title-row">
           <span class="block-title">${this._t("chargeSettings")}</span>
-          <button class="current-toggle-btn ${expanded ? "active" : ""}"
+          <button class="current-toggle-btn ${expanded ? "active" : ""}" aria-expanded="${!!expanded}"
                   data-lp-current-toggle="${escAttr(lpName)}"
                   title="${expanded ? this._t("hideSettings") : this._t("showSettings")}">
             ${gearIcon}
@@ -110,9 +110,7 @@ export const socControl = {
             const unit      = attr(this._hass, ents.smart_cost_limit, "unit_of_measurement") ?? "";
             const isCo2     = unit === "g/kWh";
             const label     = isCo2 ? this._t("smartCostLimitCo2") : this._t("smartCostLimitPrice");
-            const scTariffId = isCo2 ? `sensor.${this._getPrefix()}tariff_co2` : `sensor.${this._getPrefix()}tariff_grid`;
-            const scTariff   = parseFloat(this._hass.states[scTariffId]?.state ?? "NaN");
-            const active     = !isNaN(scTariff) && scTariff <= parseFloat(stateVal(this._hass, ents.smart_cost_limit) || 0);
+            const active    = this._smartCostActive(ents);
             const clearId    = this._limitClear(ents.smart_cost_limit);
             return `<div class="smart-cost-section" data-lp-smart-cost-section="${escAttr(lpName)}">` +
               this._sliderRow(ents.smart_cost_limit, label, null, false, this._t("battNoLimit")) +
@@ -188,8 +186,8 @@ export const socControl = {
   // `locked` draws the slider and its value unusable, for a setting evcc does
   // not take right now (the solar share while a power threshold is set).
   // `unsetLabel`: shown instead of a number while the limit is not set (ha-evcc
-  // reports that as "unknown"; the slider then sits at 0). Unavailable (evcc
-  // not reached) says nothing about the limit: a dash then.
+  // reports that as "unknown"; the slider then sits at 0). Any other setting
+  // without a number (evcc not reached) reads as a dash, not as 0.
   _sliderRow(entityId, label, zeroLabel = null, locked = false, unsetLabel = null) {
     const domain  = entityId.split(".")[0];
     const _v      = parseFloat(stateVal(this._hass, entityId));
@@ -225,16 +223,18 @@ export const socControl = {
     // The value doubles as a tap target that opens the direct-input panel
     // (see _openSliderEdit); it must stay the range input's next sibling
     // because the live "input" handler updates it by that relation.
+    const text = isNaN(_v) ? (unsetLabel && stateVal(this._hass, entityId) === "unknown" ? unsetLabel : "–")
+      : zeroLabel && val === 0 ? zeroLabel : this._sliderText(entityId, val, step, unit);
     return `
       <div class="slider-row">
         <label>${label}</label>
         <div class="slider-control">
-          <input type="range"
+          <input type="range" aria-label="${escAttr(label)}" aria-valuetext="${escAttr(text)}"
                  min="${min}" max="${max}" step="${step}" value="${sliderVal}"
                  data-entity="${entityId}"
                  data-domain="${domain}"${locked ? " disabled" : ""} />
           <button type="button" class="slider-val" data-slider-edit${locked ? " disabled" : ""}
-                  title="${this._t("sliderEditHint")}">${unsetLabel && isNaN(_v) ? (stateVal(this._hass, entityId) === "unknown" ? unsetLabel : "–") : zeroLabel && val === 0 ? zeroLabel : escHtml(this._sliderText(entityId, val, step, unit))}</button>
+                  title="${this._t("sliderEditHint")}">${escHtml(text)}</button>
         </div>
       </div>`;
   },
@@ -244,15 +244,15 @@ export const socControl = {
   // for every other slider, a CO₂ limit included. The entity keeps its own unit.
   _sliderPrice(entityId) {
     const currency = entityId ? priceCurrency(unitStr(this._hass, entityId)) : null;
-    return currency === null ? null : { currency, ...priceScale(currency, this._hass?.language) };
+    return currency === null ? null : { currency, ...priceScale(currency, this._lang()) };
   },
 
   // The value next to a slider: "21,0 ct/kWh" for a price, the value and the
   // entity's unit otherwise. A step finer than the price's decimals adds some.
   _sliderText(entityId, value, step, unit = displayUnit(this._hass, entityId)) {
     const price = this._sliderPrice(entityId);
-    if (!price) return `${value} ${unit}`;
-    return fmtPrice(value, price.currency, this._hass?.language, { decimals: stepDecimals(this._priceStep(step, price)) });
+    if (!price) return unit ? `${value} ${unit}` : String(value);
+    return fmtPrice(value, price.currency, this._lang(), { decimals: stepDecimals(this._priceStep(step, price)) });
   },
 
   // A slider step in the unit the price shows in (0.005 €/kWh → 0.5 ct/kWh).
@@ -341,7 +341,7 @@ export const socControl = {
     panel.innerHTML = `
       <button type="button" class="slider-edit-btn" data-edit-dec aria-label="−"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M19,13H5V11H19V13Z"/></svg></button>
       <div class="slider-edit-field">
-        <input type="text" inputmode="decimal" class="slider-edit-input" autocomplete="off" spellcheck="false" />
+        <input type="text" inputmode="decimal" class="slider-edit-input" aria-label="${escAttr(btn.closest(".slider-row, .plan-row")?.querySelector("label")?.textContent || unit)}" autocomplete="off" spellcheck="false" />
         <span class="slider-edit-unit">${escHtml(unit)}</span>
       </div>
       <button type="button" class="slider-edit-btn" data-edit-inc aria-label="+"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z"/></svg></button>
@@ -386,7 +386,7 @@ export const socControl = {
     // locale's digit grouping ("1.000,0") or its own digits would not survive
     // the trip. The decimal comma does, and it is what those keyboards type,
     // so the field keeps it where the language uses one.
-    const comma = (1.1).toLocaleString(this._hass?.language || "en").includes(",");
+    const comma = (1.1).toLocaleString(this._lang()).includes(",");
     const show  = () => {
       field.value = price ? (comma ? cur.toFixed(decimals).replace(".", ",") : cur.toFixed(decimals))
                           : fmtNum(cur, decimals);
@@ -476,6 +476,31 @@ export const socControl = {
     this._render();
   },
 
+  // A slider left in the middle of a drag: the drag is over, nothing is written.
+  _sliderLeft() {
+    if (!this._isDragging) return;
+    this._isDragging = false;
+    if (this._pendingRender) { this._pendingRender = false; this._render(); }
+  },
+
+  // Keyboard changes (arrows, Home/End, PageUp/Down) go through no pointerup.
+  // The value at the first keydown is the reference (key repeat fires keydown
+  // again, keyup once): a key that moved nothing, e.g. at a bound of the range,
+  // causes no write.
+  _sliderKeys(input, commit) {
+    const NAV_KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
+    let keyStart = null;
+    input.addEventListener("keydown", (e) => {
+      if (NAV_KEYS.includes(e.key) && keyStart === null) keyStart = input.value;
+    });
+    input.addEventListener("keyup", (e) => {
+      if (!NAV_KEYS.includes(e.key)) return;
+      const unchanged = keyStart !== null && keyStart === input.value;
+      keyStart = null;
+      if (!unchanged) commit();
+    });
+  },
+
   _boostCommit(input) {
     this._isDragging = false;
     const val      = parseInt(input.value, 10);
@@ -501,18 +526,20 @@ export const socControl = {
     const min      = pctOpts[0] ?? 0;
     const max      = pctOpts[pctOpts.length - 1] ?? 100;
     const step     = pctOpts.length > 1 ? (pctOpts[1] - pctOpts[0]) : 5;
-    const limitPct = (!current || current === "unknown") ? 100 : parseInt(current);
-    let   curPct   = limitPct;
+    // Not set is 100, off. Unavailable (evcc not reached) says nothing about it.
+    const known    = current !== "unavailable";
+    const limitPct = parseInt(current, 10);
+    let   curPct   = isNaN(limitPct) ? 100 : limitPct;
     if (this._boostPending && this._boostPending.entityId === limitId &&
         Date.now() - this._boostPending.ts < 2500) {
       curPct = this._boostPending.val;
     }
-    const label    = curPct === 100 ? this._t("toggleOff") : curPct === 0 ? `0 % (${this._t("fullDischarge")})` : `${curPct} %`;
+    const label    = !known ? "–" : curPct === 100 ? this._t("toggleOff") : curPct === 0 ? `0 % (${this._t("fullDischarge")})` : `${curPct} %`;
     return `
       <div class="slider-row">
         <label>${this._t("batteryBoost")}</label>
         <div class="slider-control">
-          <input type="range"
+          <input type="range" aria-label="${escAttr(this._t("batteryBoost"))}" aria-valuetext="${escAttr(label)}"
                  min="${min}" max="${max}" step="${step}" value="${curPct}"
                  data-boost-entity="${limitId}"
                  data-options='${escAttr(JSON.stringify(options))}' />
@@ -534,10 +561,12 @@ export const socControl = {
         const display = input.nextElementSibling;
         if (!display) return;
         display.textContent = val === 100 ? this._t("toggleOff") : val === 0 ? `0 % (${this._t("fullDischarge")})` : `${val} %`;
+        input.setAttribute("aria-valuetext", display.textContent);
       });
       input.addEventListener("pointerup",  () => this._boostCommit(input));
       input.addEventListener("pointercancel", () => this._sliderCancelled(input));
-      input.addEventListener("blur",       () => this._boostCommit(input));
+      input.addEventListener("blur", () => this._sliderLeft());
+      this._sliderKeys(input, () => this._boostCommit(input));
     });
 
     // Direct input for battery boost: the range already carries the option
@@ -573,7 +602,9 @@ export const socControl = {
       });
       input.addEventListener("input", () => {
         const span = input.nextElementSibling;
-        if (span) span.textContent = this._sliderText(input.dataset.entity, this._sliderValueFor(input), input.step);
+        const text = this._sliderText(input.dataset.entity, this._sliderValueFor(input), input.step);
+        if (span) span.textContent = text;
+        input.setAttribute("aria-valuetext", text);
       });
       input.addEventListener("pointerup", () => {
         this._isDragging = false;
@@ -583,27 +614,8 @@ export const socControl = {
         if (this._pendingRender) { this._pendingRender = false; this._render(); }
       });
       input.addEventListener("pointercancel", () => this._sliderCancelled(input));
-      input.addEventListener("blur", () => {
-        if (this._isDragging) {
-          this._isDragging = false;
-          if (this._pendingRender) { this._pendingRender = false; this._render(); }
-        }
-      });
-      // Keyboard changes (arrows, Home/End, PageUp/Down) never went through
-      // pointerup, so they updated the label but were never written to HA.
-      // The value at the first keydown is the reference (key repeat fires
-      // keydown again, keyup once): a key that moved nothing, e.g. at a bound
-      // of the range, causes no write.
-      const NAV_KEYS = ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End", "PageUp", "PageDown"];
-      let keyStart = null;
-      input.addEventListener("keydown", (e) => {
-        if (NAV_KEYS.includes(e.key) && keyStart === null) keyStart = input.value;
-      });
-      input.addEventListener("keyup", (e) => {
-        if (!NAV_KEYS.includes(e.key)) return;
-        const unchanged = keyStart !== null && keyStart === input.value;
-        keyStart = null;
-        if (unchanged) return;
+      input.addEventListener("blur", () => this._sliderLeft());
+      this._sliderKeys(input, () => {
         const domain   = input.dataset.domain;
         const entityId = input.dataset.entity;
         this._sliderWrite(entityId, domain, domain === "select" ? this._sliderValueFor(input) : parseFloat(input.value));

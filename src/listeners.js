@@ -39,14 +39,23 @@ export const listeners = {
         el.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true, cancelable: true }));
       });
     }
-    this._fresh(NON_NATIVE_CLICKABLES).forEach(el => {
-      if (el.matches(NATIVE)) return;
+    // An element can stop being one while it stays (a value without an entity
+    // behind it any more), and become one again.
+    this.shadowRoot.querySelectorAll('[role="button"]').forEach(el => {
+      if (!el.__evccButton || el.matches(NON_NATIVE_CLICKABLES)) return;
+      for (const name of el.__evccButton) el.removeAttribute(name);
+      delete el.__evccButton;
+    });
+    this.shadowRoot.querySelectorAll(NON_NATIVE_CLICKABLES).forEach(el => {
+      if (el.__evccButton || el.matches(NATIVE)) return;
+      el.__evccButton = ["role", "tabindex"].filter(name => !el.hasAttribute(name));
       if (!el.hasAttribute("role"))     el.setAttribute("role", "button");
       if (!el.hasAttribute("tabindex")) el.setAttribute("tabindex", "0");
     });
 
     this._fresh("[data-more-info]").forEach(el => {
       el.addEventListener("click", (e) => {
+        if (!el.dataset.moreInfo) return;
         e.stopPropagation();
         this.dispatchEvent(new CustomEvent("hass-more-info", {
           detail: { entityId: el.dataset.moreInfo }, bubbles: true, composed: true,
@@ -86,6 +95,10 @@ export const listeners = {
     // handler that renders finds the guard already lifted.
     this._fresh("select, input[type=datetime-local]").forEach(el => {
       el.addEventListener("focus",  () => this._holdInput(el));
+      if (el.localName === "select") {
+        el.addEventListener("pointerdown", () => this._holdInput(el));
+        el.addEventListener("keydown", (e) => { if (e.key !== "Tab" && e.key !== "Escape") this._holdInput(el); });
+      }
       el.addEventListener("change", () => this._releaseInput(el));
       el.addEventListener("blur",   () => this._releaseInput(el));
     });

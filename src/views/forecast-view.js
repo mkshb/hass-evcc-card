@@ -146,7 +146,7 @@ export const forecastView = {
     if (this._fcRefreshTimer) return;
     this._fcRefreshTimer = setTimeout(() => {
       this._fcRefreshTimer = null;
-      if (this.isConnected && this._config.mode === "forecast") this._render();
+      if (this._config.mode === "forecast") this._render();
     }, REFRESH);
   },
 
@@ -293,7 +293,7 @@ export const forecastView = {
   // ── Header ─────────────────────────────────────────────────────────────
 
   _fcPrice(v, m, opts) {
-    return fmtPrice(v, m.currency, this._hass?.language || "en", opts);
+    return fmtPrice(v, m.currency, this._lang(), opts);
   },
 
   // "45 min", "2 h", "2 h 30 min".
@@ -316,7 +316,7 @@ export const forecastView = {
     if (!m.hasPrice) return "";
     const lvl   = m.level(0);
     const color = lvl === "cheap" ? "var(--evcc-green)" : lvl === "dear" ? "var(--evcc-red)" : "var(--primary-text-color)";
-    const unit  = priceScale(m.currency, this._hass?.language || "en").unit.replace(/\/kWh$/, "");
+    const unit  = priceScale(m.currency, this._lang()).unit.replace(/\/kWh$/, "");
     const jump  = (k, inner, cls, label) =>
       `<button type="button" class="fc-jump ${cls}" data-fc-jump="${k}" aria-label="${escAttr(label)}">${inner}</button>`;
     const stat  = (key, k) => {
@@ -374,8 +374,10 @@ export const forecastView = {
     const below = st => zoom ? (Math.ceil(vmin / st - 1e-9) - 1) * st : Math.floor(lo / st + 1e-9) * st;
     const step = steps.find(st => (Math.ceil(hi / st - 1e-9) * st - below(st)) / st <= 4) ?? 1000;
     const bot = below(step), top = Math.max(bot + step, Math.ceil(hi / step - 1e-9) * step);
-    const lines = [];
-    for (let v = bot; v <= top + step / 2; v += step) lines.push(v / s.factor);
+    // Counted in steps, as adding them up misses zero by a rounding error,
+    // which reads "-0"; || 0 for a real one.
+    const from = Math.round(bot / step), lines = [];
+    for (let i = from; i * step <= top + step / 2; i++) lines.push(i * step / s.factor || 0);
     return { top: top / s.factor, bot: bot / s.factor, base: zoom ? bot / s.factor : 0, lines, factor: s.factor };
   },
 
@@ -435,7 +437,7 @@ export const forecastView = {
   // midnight, the hours labelled under the last lane. A pointer or the arrow
   // keys pick a slot in all lanes.
   _renderFcChart(m, page, sel, limits) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const lanes = [];
     const ps = priceScale(m.currency, lang);
     if (m.hasSolar) lanes.push({ kind: "solar", h: LANE_SOLAR, title: this._t("optPv"), sub: this._fcSolarSums(m, page) });
@@ -559,7 +561,7 @@ export const forecastView = {
   // out once nothing is), a day the solar forecast does not reach the end of is
   // left out, also when the price goes on beyond it.
   _fcSolarSums(m, page) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const days = new Map();
     for (let k = page.a; k <= page.b; k++) {
       const d = new Date(m.ts[k]); d.setHours(0, 0, 0, 0);
@@ -603,7 +605,7 @@ export const forecastView = {
 
   // The values of slot k, under the chart.
   _renderFcDetail(m, k) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const row = (label, val, swatch = "") =>
       `<span class="opt-dk">${swatch}${escHtml(label)}</span><span class="opt-dv">${escHtml(val)}</span>`;
     const d = new Date(m.ts[k]);
@@ -646,7 +648,7 @@ export const forecastView = {
   _fcSlotAt(el, clientX) {
     const last = this._fcLast;
     if (!last) return null;
-    const { m, page, g: { W, ML, CW } } = last;
+    const { page, g: { W, ML, CW } } = last;
     const r = el.getBoundingClientRect();
     if (!r.width) return null;
     const vx = (clientX - r.left) / r.width * W;

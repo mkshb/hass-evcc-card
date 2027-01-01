@@ -22,6 +22,22 @@ function sitePrefixOf(entityId) {
   return null;
 }
 
+// The prefix of one installation: of those its site entities reveal, the one
+// most of its entities start with. A single site entity does not tell: renamed
+// in HA to sensor.haus_pv_power it would make "haus_" the prefix, and a named
+// meter like sensor.evcc_garage_battery_soc "evcc_garage_". An installation
+// renamed as a whole keeps the prefix its entities carry now. On a tie the
+// first one in the registry wins.
+function prefixOfEntry(entityIds) {
+  let best = null, most = 0;
+  for (const prefix of new Set(entityIds.map(sitePrefixOf))) {
+    if (!prefix) continue;
+    const count = entityIds.filter(id => id.startsWith(prefix, id.indexOf(".") + 1)).length;
+    if (count > most) { best = prefix; most = count; }
+  }
+  return best;
+}
+
 // Detect the entity prefix AND the integration's config_entry_id from a single
 // `config/entity_registry/list` call. The entry_id is required by the ha-evcc
 // WebSocket data API commands (evcc_intg/forecast|sessions|plan_preview); every
@@ -52,17 +68,15 @@ export async function detectIntegration(hass, preferredPrefix = null) {
       if (created && created !== e.entity_id) renamed[created] = e.entity_id;
     }
 
-    // One group per config entry, in registry order; the prefix of a group comes
-    // from its own first site entity.
+    // One group per config entry, in registry order, each with its own prefix.
     const byEntry = new Map();
     for (const ent of evccEnts) {
       const key = ent.config_entry_id ?? null;
-      if (!byEntry.has(key)) byEntry.set(key, { entryId: key, prefix: null });
-      const group = byEntry.get(key);
-      if (!group.prefix) group.prefix = sitePrefixOf(ent.entity_id);
+      if (!byEntry.has(key)) byEntry.set(key, []);
+      byEntry.get(key).push(ent.entity_id);
     }
 
-    const instances = [...byEntry.values()].map(g => ({ prefix: g.prefix ?? "evcc_", entryId: g.entryId }));
+    const instances = [...byEntry].map(([entryId, ids]) => ({ prefix: prefixOfEntry(ids) ?? "evcc_", entryId }));
     const chosen = (preferredPrefix && instances.find(i => i.prefix === preferredPrefix)) || instances[0];
     return { prefix: chosen.prefix, entryId: chosen.entryId, instances, disabled, renamed, registry: true };
   } catch (e) {
@@ -136,11 +150,6 @@ export function cardDisabledEntities(hass, disabled, prefix = "evcc_", config = 
   if (mode === "optimizer") return entries.filter(({ need: n }) => n.site && n.optimizer);
   if (mode === "vehicle") return entries.filter(e => e.need.vehicle);
   return [];
-}
-
-// Backwards-compatible thin wrapper: the editor only needs the prefix.
-export async function detectPrefix(hass) {
-  return (await detectIntegration(hass)).prefix;
 }
 
 // Resolve an entity id back to the ha-evcc feature key it was discovered under,

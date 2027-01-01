@@ -921,6 +921,12 @@ def vehicle_mode(browser, port, t):
             ("plugged in with only a charging picture: the vehicle picture", {**ALL, "vehicle_image_connected": None}, NOT_CHARGING, PLAIN),
             ("a charging picture that does not load: the one at the charge point", {**ALL, "vehicle_image_charging": "/test/fixtures/missing.png"}, None, AT_LP)):
         page, errors = card(config={k: v for k, v in config.items() if v is not None}, set=st)
+        # Under load the 404 of the missing picture takes longer than any fixed
+        # pause: wait for the picture, up to five seconds, then see that it stays.
+        try:
+            page.wait_for_function("(want) => window.__card.shadowRoot.querySelector('.vehicle-image img')?.getAttribute('src') === want", arg=want, timeout=5000)
+        except Exception:
+            pass
         page.wait_for_timeout(300); settle(page)
         # the picture that does not load is the one 404 the browser reports
         errors = [e for e in errors if "missing.png" not in e and "status of 404" not in e]
@@ -1653,7 +1659,13 @@ def renderkey(browser, port, t):
 
     # Only the entities the last render read count. This card shows openwb, so
     # the heating loadpoint moving is nothing to it, while the tariff sensor,
-    # read past the discovery for the smart mode, is.
+    # read past the discovery for the modes it offers without solar, is.
+    def no_pv(on):
+        # The first change after a new config renders once more: get it over with.
+        page.evaluate("""(on) => { const c = window.__card; c.setConfig({ ...c._config, no_pv: on });
+          window.__push(st => { const id = 'sensor.evcc_openwb_charge_power'; st[id] = { ...st[id], state: on ? '4344' : '4345' }; }); }""", on)
+        page.wait_for_timeout(900)
+    no_pv(True)
     reads = page.evaluate("[...window.__card._readIds]")
     t.check(0 < len(reads) < len(page.evaluate("window.__card._evccIds")) and "sensor.evcc_tariff_grid" in reads
             and not any("_wp_" in i for i in reads),
@@ -1676,6 +1688,7 @@ def renderkey(browser, port, t):
     page.wait_for_timeout(900)
     t.check(page.evaluate("window.__renders") == 1, "a change on the tariff sensor, read past the discovery, renders",
             str(page.evaluate("window.__renders")))
+    no_pv(False)
 
     # An entity outside the evcc prefix that a render reads (the vehicle mode
     # reads the vehicle's own integration) is in the read set and has to be in
@@ -1754,6 +1767,687 @@ def renderkey(browser, port, t):
     t.check(not unknown, "no attribute is read that the render key ignores", f"read {len(read)}, missing from RENDER_ATTRS: {unknown}")
     unused = sorted(set(declared) - set(read))
     t.check(not unused, "RENDER_ATTRS carries no attribute the card never reads", f"never read: {unused}")
+    done(page)
+
+
+def detach_mid_drag(browser, port, t):
+    """A card taken off the page in the middle of a drag never sees its end."""
+    t.group("lifecycle - detached while dragging")
+    MOVE = """async sel => { const c = window.__card, host = c.parentNode;
+      const el = c.shadowRoot.querySelector(sel);
+      el.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, isPrimary: true, pointerId: 1, button: 0, clientY: 10 }));
+      const held = c._inputBusy();
+      if (el.type === "range") { el.value = el.min; el.dispatchEvent(new Event("input")); }
+      host.removeChild(c); host.appendChild(c);
+      await new Promise(r => setTimeout(r, 400));
+      return { held, busy: c._inputBusy(), value: c.shadowRoot.querySelector(sel)?.value }; }"""
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    SOC = 'input[data-entity="number.evcc_openwb_limit_soc"]'
+    got = page.evaluate(MOVE, SOC)
+    t.check(got["held"] and not got["busy"] and got["value"] == "90" and not svc(page), "slider: free again, back on the state, nothing written", json.dumps(got))
+    page.evaluate("""() => { const c = window.__card, id = 'number.evcc_openwb_limit_soc';
+      const st = { ...window.__hass.states, [id]: { ...window.__hass.states[id], state: '70' } };
+      window.__hass.states = st; c.hass = { ...window.__hass, states: st }; }"""); settle(page)
+    t.check(page.locator(in_card(SOC)).input_value() == "70", "and it follows HA", page.locator(in_card(SOC)).input_value())
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+
+    page = new_page(browser, 480, 900)
+    errors = open_card(page, port, mode="priority")
+    rows = lambda: page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.priority-row')].map(r => r.dataset.lp)")
+    before = rows()
+    got = page.evaluate(MOVE, ".priority-handle")
+    left = page.evaluate("window.__card.shadowRoot.querySelectorAll('.priority-placeholder, .priority-dragging').length")
+    t.check(got["held"] and not got["busy"] and rows() == before and left == 0 and page.evaluate("!window.__card._priorityDraft"),
+            "priority: free again, the rows as they were, no draft", f"{json.dumps(got)} {before} {rows()} {left}")
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+
+
+def late_registry(browser, port, t):
+    """HA's entity registry arrives after the states, or changes alone."""
+    t.group("instances - the registry comes after the states")
+    for mode in ("priority", "site", "flow", "stats", "loadpoint", "vehicle"):
+        page = new_page(browser, 480, 1400)
+        errors = open_card(page, port, mode=mode, second={"prefix": "evcc_demo_"})
+        got = page.evaluate("""async config => {
+          const c = document.createElement("evcc-card"), h = window.__hass, wait = () => new Promise(r => setTimeout(r, 500));
+          const lps = () => Object.keys(c._cachedEntities?.loadpoints ?? {}).filter(n => n.startsWith("demo_")).length;
+          c.setConfig(config); c.hass = { ...h, entities: null }; document.body.appendChild(c); await wait();
+          const early = lps();
+          let drawn = 0; const now = c._renderNow; c._renderNow = function () { drawn++; return now.call(this); };
+          c.hass = { ...h }; await wait();
+          const late = lps(), renders = drawn;
+          await wait(); await wait(); drawn = 0;            // answers to requests draw as well
+          c.hass = { ...h }; await wait();
+          const out = { early, late, renders, idle: drawn }; c.remove(); return out; }""", mode_config(mode))
+        t.check(got["early"] > 0 and got["late"] == 0 and got["renders"] >= 1 and got["idle"] == 0 and not errors,
+                f"{mode}: the other installation's charge points leave with the registry, the same one again draws nothing", json.dumps(got))
+        done(page)
+
+    t.group("renderkey - an entity renamed while the card did not look")
+    page = new_page(browser, 480, 1200)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    got = page.evaluate("""async () => { const c = window.__card, wait = () => new Promise(r => setTimeout(r, 500));
+      const from = "sensor.evcc_openwb_charge_power", to = "sensor.evcc_neu_charge_power";
+      const push = st => { window.__hass.states = st; c.hass = { ...window.__hass, states: st }; };
+      c._inputFocused = c;                              // held, as with an open dropdown
+      const st = { ...window.__hass.states }; st[to] = { ...st[from], entity_id: to }; delete st[from];
+      push(st); c._inputFocused = null; push({ ...st }); await wait();
+      return { old: c._evccIds.includes(from), now: c._evccIds.includes(to) }; }""")
+    t.check(got == {"old": False, "now": True}, "the same number of entities, another one among them: the list is read again", json.dumps(got))
+    done(page)
+
+
+def select_hold(browser, port, t):
+    """A select closed without a choice keeps the focus and reports nothing."""
+    t.group("interaction - a select left focused lets the card go on")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    page.evaluate("window.__card._selectHoldMs = 600")
+    sel  = page.locator(in_card("select")).first
+    busy = lambda: page.evaluate("window.__card._inputBusy()")
+    def power(v):
+        page.evaluate("""v => { const c = window.__card, id = 'sensor.evcc_openwb_charge_power';
+          const st = { ...window.__hass.states, [id]: { ...window.__hass.states[id], state: v } };
+          window.__hass.states = st; c.hass = { ...window.__hass, states: st }; }""", v)
+    drawn = lambda v: page.evaluate("v => (window.__card._lastRenderKey || '').includes('openwb_charge_power=' + v) || window.__card._pendingRender === false", v)
+    sel.focus(); held = busy(); power("4321"); page.wait_for_timeout(200)
+    t.check(held and page.evaluate("window.__card._pendingRender"), "focused, the select holds the render back", "")
+    page.wait_for_timeout(700)
+    t.check(not busy() and drawn("4321") and page.evaluate("window.__card.shadowRoot.activeElement?.localName") == "select",
+            "after a while the card goes on, and the select keeps the focus", "")
+    sel.dispatch_event("pointerdown")
+    t.check(busy(), "opened again it holds again", "")
+    page.keyboard.press("Escape"); page.wait_for_timeout(700)
+    t.check(not busy(), "and lets go again", "")
+    page.keyboard.press("ArrowDown"); page.wait_for_timeout(50)
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+
+
+def chart_first_width(browser, port, t):
+    """A chart is drawn in its width on screen from the first render on, also scaled."""
+    t.group("charts - the first drawing in a scaled card")
+    for size in (None, "small", "medium", "large"):
+        for mode in ("battery", "forecast", "optimizer"):
+            page = new_page(browser, 700, 1400)
+            if mode == "optimizer": page.clock.set_fixed_time(OPT_TIME)
+            errors = open_card(page, port, config={"mode": mode}, **({"optimizer": "plan"} if mode == "optimizer" else {}))
+            got = page.evaluate("""async config => { const c = document.createElement("evcc-card"); const w = [];
+              const own = c._chartW; c._chartW = function (key) { const v = own.call(this, key); w.push([key, v, !!this._chartWidths?.[key]]); return v; };
+              document.getElementById("host").style.width = "520px"; document.getElementById("host").appendChild(c);
+              c.setConfig(config); c.hass = window.__hass; await new Promise(r => setTimeout(r, 900));
+              const first = Object.fromEntries(w.filter(x => !x[2]).map(x => [x[0], x[1]]));
+              const out = { first, real: c._chartWidths ?? {} }; c.remove(); return out; }""", mode_config(mode, **({"size": size} if size else {})))
+            off = {k: (v, got["real"].get(k)) for k, v in got["first"].items() if k in got["real"] and abs(v - got["real"][k]) > 1}
+            t.check(got["real"] and not off and not errors, f"{mode}, size {size}: drawn once, in the width it has", json.dumps(got))
+            done(page)
+
+
+def time_segments(browser, port, t):
+    """The departure time with one segment emptied has no value, but still shows the rest."""
+    t.group("plan - one segment of the departure time emptied")
+    if t.browser != "chromium":
+        t.ok("segments are typed in Chromium only", "WebKit on Linux has a plain text field"); return
+    for after in ("stay", "render", "leave"):
+        page = new_page(browser, 480, 1400)
+        errors = open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"})
+        page.evaluate("window.__alerts = []; window.alert = m => window.__alerts.push(m); null")
+        field = page.locator(in_card("input.plan-time-input"))
+        field.fill("2026-09-20T07:30"); page.wait_for_timeout(700)
+        field.click(position={"x": 12, "y": 10})                    # the first segment, the month here
+        page.keyboard.press("Backspace"); page.wait_for_timeout(100)
+        state = lambda: page.evaluate("window.__card._planState.openwb.time")
+        t.check(field.input_value() == "" and state() == "" and field.evaluate("i => i.validity.badInput"),
+                f"{after}: without the month there is no time, and the field still shows the rest", f"{state()!r}")
+        if after == "render": page.evaluate("window.__card._inputFocused = null; window.__card._render()")
+        if after == "leave":
+            page.keyboard.press("Tab"); page.keyboard.press("Tab"); page.keyboard.press("Tab"); page.keyboard.press("Tab"); page.keyboard.press("Tab")
+            page.evaluate("window.__card.shadowRoot.activeElement?.blur()"); page.wait_for_timeout(100)
+            t.check(field.evaluate("i => i.validity.badInput"), "leave: still so after the field was left", "")
+            page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(100)
+            t.check(page.evaluate("window.__alerts.length") == 1 and not svc(page), "leave: saving asks for a time and writes nothing", page.evaluate("JSON.stringify([window.__alerts, window.__card._planState.openwb])") + json.dumps(svc(page)))
+            field.click(position={"x": 12, "y": 10})
+        page.keyboard.type("10"); page.wait_for_timeout(100)
+        t.check(field.input_value() == "2026-10-20T07:30" and state() == "2026-10-20T07:30",
+                f"{after}: typed anew it is complete, the other segments stayed", f"{field.input_value()!r} {state()!r}")
+        t.check(not errors, f"{after}: no console errors", "; ".join(errors)[:200])
+        done(page)
+
+
+def boost_slider(browser, port, t):
+    """The battery boost slider writes what was chosen, once."""
+    t.group("slider - battery boost")
+    BOOST = "select.evcc_openwb_battery_boost_limit"
+    cfg   = {"mode": "loadpoint", "loadpoint": "openwb", "charge_current_settings": "expanded"}
+    page  = new_page(browser, 480, 1600)
+    errors = open_card(page, port, config=cfg, set={BOOST: "80"})
+    input_ = page.locator(in_card("input[data-boost-entity]"))
+    leave  = lambda: (page.evaluate("window.__card.shadowRoot.activeElement?.blur()"), page.wait_for_timeout(50))
+    input_.focus(); leave()
+    t.check(not svc(page), "focused and left: nothing is written", json.dumps(svc(page)))
+    box = input_.bounding_box()
+    page.mouse.click(box["x"] + box["width"] * .3, box["y"] + box["height"] / 2); leave()
+    t.check(len(svc(page)) == 1 and svc(page)[0]["service"] == "select_option", "a click on the track writes once", json.dumps(svc(page)))
+    settle(page); n = len(svc(page)); at = int(input_.input_value())
+    input_.focus(); page.keyboard.press("ArrowRight"); page.wait_for_timeout(50)
+    opt = lambda: int(svc(page)[-1]["data"]["option"])
+    t.check(len(svc(page)) == n + 1 and opt() > at, "an arrow key writes the next step", f"{at} -> {json.dumps(svc(page)[-1:])}")
+    page.keyboard.press("End"); page.keyboard.press("End"); leave()
+    t.check(len(svc(page)) == n + 2 and opt() == 100, "End writes the highest, once; a key that moves nothing and leaving write nothing", json.dumps(svc(page)[n:]))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+    for state, want in (("unavailable", "–"), ("unknown", "Aus"), ("0", "0 %"), ("60", "60 %")):
+        page = new_page(browser, 480, 1600)
+        open_card(page, port, config=cfg, set={BOOST: state})
+        got = page.locator(in_card("button.boost-val")).inner_text().strip()
+        t.check(got.startswith(want) and "NaN" not in page.evaluate("window.__card.shadowRoot.innerHTML"), f"{state} reads {want}", got)
+        done(page)
+
+
+def plan_instances(browser, port, t):
+    """Two installations can each have a charge point called openwb."""
+    t.group("plan - a reset stays within its installation")
+    page = new_page(browser, 480, 2400)
+    errors = open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, second={"prefix": "evcc2_"})
+    got = page.evaluate("""async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms)), add = cfg => { const c = document.createElement("evcc-card");
+        c.setConfig({ mode: "plan", loadpoint: "openwb", ...cfg }); c.hass = window.__hass; document.body.appendChild(c); return c; };
+      const me = window.__card, twin = add({}), other = add({ prefix: "evcc2_" }); await wait(900);
+      const edit = () => { for (const c of [me, twin, other]) Object.assign(c._planState.openwb, { soc: 35, dirty: true }); };
+      const seen = () => [me, twin, other].map(c => c._planState.openwb.dirty);
+      edit(); me._planReset({ lpName: "openwb", energy: null }); const mine = seen();
+      edit(); other._planReset({ lpName: "openwb", energy: null }); const theirs = seen();
+      const out = { mine, theirs, entries: [me._entryId, twin._entryId, other._entryId] };
+      twin.remove(); other.remove(); return out; }""")
+    t.check(got["entries"][0] == got["entries"][1] != got["entries"][2], "three cards, two installations", json.dumps(got["entries"]))
+    t.check(got["mine"] == [False, False, True] and got["theirs"] == [True, True, False], "only the cards of the installation follow", json.dumps(got))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+
+
+def band_now(browser, port, t):
+    """Grid charging that runs right now, read at now."""
+    t.group("battery - grid charging that runs now")
+    for name, last, limit, want in (("running", "on", None, "aktiv"), ("running, and planned to go on", "on", "9", "aktiv"),
+                                    ("over, planned again", "off", "9", "geplant"), ("over", "off", None, None)):
+        page = new_page(browser, 480, 1600)
+        errors = open_card(page, port, mode="battery", battery_ext=True, optimizer=True,
+                           set={"binary_sensor.evcc_battery_grid_charge_active": last, **({"number.evcc_battery_grid_charge_limit": limit} if limit else {"number.evcc_battery_grid_charge_limit": "unknown"})})
+        got = page.evaluate("""async last => { const c = window.__card, id = "binary_sensor.evcc_battery_grid_charge_active", own = window.__hass.callWS.bind(window.__hass), h = 3600;
+          const now = Date.now() / 1000;
+          window.__hass.callWS = m => m.entity_ids?.[0] === id ? Promise.resolve({ [id]: [{ s: "off", lu: now - 30 * h }, { s: "on", lu: now - 3 * h }, ...(last === "off" ? [{ s: "off", lu: now - h }] : [])] }) : own(m);
+          c._battHistCache = {}; c._render(); await new Promise(r => setTimeout(r, 300)); c._lastRenderKey = null; c._render();
+          const read = () => { const d = [...c.shadowRoot.querySelectorAll(".batt-detail .opt-dk")].find(e => e.textContent === c._t("battTabGridCharge")); return d ? d.nextElementSibling.textContent : null; };
+          const atNow = read(); c._battSelect(Date.now() - 2 * h * 1000); return { atNow, before: read() }; }""", last)
+        t.check((got["atNow"] == want or (want is None and got["atNow"] == "–")) and got["before"] == "aktiv" and not errors, f"{name}: at now {want or 'nothing'}, two hours ago active", json.dumps(got, ensure_ascii=False))
+        done(page)
+
+
+def reading_line(browser, port, t):
+    """A reading line left at now has to move on with the clock."""
+    t.group("charts - the reading line follows now")
+    pick = {"battery":   ("batt", "c._battSelect(c._battTimeAt(c.shadowRoot.querySelector('.batt-chart'), x('batt-chart', c._battLast.x(c._battLast.win.now OFF), c._battLast.W)))", "c._battSelected(c._battLast.win)", "c._battLast.win.now", 6 * 3600),
+            "optimizer": ("opt",  "c._optSelect(c._optNow(c._optLast.m) OFF)", "c._optLast.sel", "c._optNow(c._optLast.m)", 4),
+            "forecast":  ("fc",   "c._fcSelect(0 OFF)", "c._fcLast.sel", "0", 4)}
+    for mode, (_, sel, at, now, off) in pick.items():
+        for where in ("now", "later"):
+            page = new_page(browser, 480, 1600)
+            start = datetime.datetime.fromisoformat(OPT_TIME)
+            page.clock.set_fixed_time(start)
+            errors = open_card(page, port, mode=mode, **({"battery_ext": True, "optimizer": True} if mode == "battery" else {"optimizer": "plan"} if mode == "optimizer" else {}))
+            js = lambda e: page.evaluate("() => { const c = window.__card; const x = (cls, px, W) => { const r = c.shadowRoot.querySelector('.' + cls).getBoundingClientRect(); return r.left + px / W * r.width; }; return " + e + "; }")
+            js(sel.replace("OFF", "" if where == "now" else f"+ {off * 1000 if mode == 'battery' else off}"))
+            when = lambda: js(at if mode == "battery" else f"({at} ?? 0, c._{_}Last.m.ts[{at}])")
+            first = when()
+            page.clock.set_fixed_time(start + datetime.timedelta(minutes=35))
+            js("(c._lastRenderKey = null, c._render(), null)"); settle(page)
+            is_now = js(f"{at} === {now}")
+            if where == "now": t.check(is_now and when() > first and not errors, f"{mode}: picked at now, 35 minutes later it stands at the new now", f"{first} {when()}")
+            else: t.check(not is_now and when() == first and not errors, f"{mode}: picked at another time it stays there", f"{first} {when()}")
+            done(page)
+
+
+def battery_plan_off(browser, port, t):
+    """ha-evcc keeps the last plan after the optimizer was switched off."""
+    t.group("battery - the optimizer switched off")
+    page = new_page(browser, 480, 1600)
+    errors = open_card(page, port, mode="battery", battery_ext=True, optimizer=True, automatic="off")
+    seen = lambda: page.evaluate("(() => { const c = window.__card, r = c.shadowRoot; return { site: !!c._cachedEntities.site.optimizer, curve: !!r.querySelector('.batt-chart-svg path[stroke-dasharray]'), ext: r.querySelectorAll('.batt-extreme').length > 0, end: c._battLast.win.end > c._battLast.win.now, soc: !!r.querySelector('.batt-chart-svg path') }; })()")
+    on, off = {"site": True, "curve": True, "ext": True, "end": True, "soc": True}, {"site": True, "curve": False, "ext": False, "end": False, "soc": True}
+    t.check(seen() == on, "on: the forecast is there", json.dumps(seen()))
+    for state, want in (("off", off), ("unavailable", on), ("on", on)):
+        page.evaluate("s => { const h = window.__hass, id = 'switch.evcc_optimizer'; h.states = { ...h.states, [id]: { ...h.states[id], state: s } }; window.__card.hass = { ...h }; }", state); settle(page)
+        t.check(seen() == want, f"{state}: {'without it' if want is off else 'with it'}", json.dumps(seen()))
+    t.group("battery - renders on its own")
+    page.evaluate("""() => { const c = window.__card; window.__n = 0; const own = c._renderBatteryBlock; c._renderBatteryBlock = function (...a) { window.__n++; return own.apply(this, a); };
+      clearTimeout(c._battRefreshTimer); c._battRefreshTimer = null; c._battRefreshMs = 100; c._lastRenderKey = null; c._render(); }""")
+    page.wait_for_timeout(450); n = page.evaluate("window.__n")
+    t.check(3 <= n <= 6, "a render each time the minute is over, no more", str(n))
+    page.evaluate("window.__card.remove(); window.__n = 0"); page.wait_for_timeout(350)
+    t.check(page.evaluate("window.__n") == 0, "off the page it rests", str(page.evaluate("window.__n")))
+    page.evaluate("document.body.appendChild(window.__card)"); page.wait_for_timeout(350)
+    t.check(page.evaluate("window.__n") >= 2 and not errors, "back on the page it goes on", str(page.evaluate("window.__n")) + "; ".join(errors)[:200])
+    done(page)
+
+
+def preview_scale(browser, port, t):
+    """The bars of the plan preview rank by price, charging or not."""
+    t.group("plan - the scale of the preview")
+    page = new_page(browser, 480, 1400)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"})
+    draw = lambda prices, charge, fc=True: page.evaluate("""([prices, charge, fc]) => { const h = 3600000, t0 = Date.now() + h;
+      const rate = i => ({ start: new Date(t0 + i * h).toISOString(), end: new Date(t0 + (i + 1) * h).toISOString(), value: prices[i] });
+      const el = document.createElement("div"); el.innerHTML = window.__card._renderPlanPreviewChart(fc ? prices.map((_, i) => rate(i)) : [], charge.map(rate), {}, "");
+      return [...el.querySelectorAll("rect")].map(r => +r.getAttribute("height")); }""", [prices, charge, fc])
+    for name, prices, charge in (("charging in the cheapest slots", [.30, .10, .12, .40, .25], [1, 2]), ("charging in a dear slot", [.20, .60, .25, .22], [1])):
+        hs = draw(prices, charge)
+        rank = lambda v: sorted(range(len(v)), key=lambda i: v[i])
+        t.check(len(hs) == len(prices) and rank(hs) == rank(prices) and min(hs) >= 10 and max(hs) == 52, f"{name}: the height follows the price", str(hs))
+    t.check(len(set(draw([.3, .3, .3], [1]))) == 2, "one price for all: the charging slot is the higher one", str(draw([.3, .3, .3], [1])))
+    hs = draw([.1, .2], [0, 1], False)
+    t.check(hs[0] < hs[1], "without a tariff forecast the plan's own slots are scaled", str(hs))
+    done(page)
+
+
+def axis_zero(browser, port, t):
+    """The zero line of the forecast chart."""
+    t.group("forecast - the zero line reads 0")
+    page = new_page(browser, 480, 1200)
+    open_card(page, port, mode="forecast")
+    got = page.evaluate("""() => { const c = window.__card, out = { minus: [], outside: [], zero: 0 };
+      for (const factor of [100, 1]) for (let lo = -40; lo <= 5; lo++) for (const hi of [-.3, .1, .3, 1, 2.5, 7, 19, 33, 80]) {
+        // in the unit shown, from hundredths of a cent to several steps of ten
+        const a = lo / 50 / factor, b = Math.max(lo / 50, hi) / factor, s = c._fcScale([a, b], factor);
+        const txt = s.lines.map(v => (v * factor).toLocaleString("de", { maximumFractionDigits: 2 }));
+        if (txt.includes("-0")) out.minus.push([a, b]); if (txt.includes("0")) out.zero++;
+        const eps = 1e-9; if (s.lines[0] > Math.min(a, b) + eps || s.lines.at(-1) < Math.max(a, b) - eps || Math.abs(s.lines[0] - s.bot) > eps || Math.abs(s.lines.at(-1) - s.top) > eps) out.outside.push([a, b]); }
+      return out; }""")
+    t.check(not got["minus"] and got["zero"] > 300, "no -0 in 828 ranges", f"{len(got['minus'])} {got['minus'][:3]} {got['zero']}")
+    t.check(not got["outside"], "the lines span the values, from the base to the top", str(got["outside"][:4]))
+    done(page)
+
+
+def units(browser, port, t):
+    """Home Assistant lets the user pick the unit of a power or an energy."""
+    t.group("render - powers and energies in another unit")
+    cases = (("site", {}), ("flow", {}), ("grid", {}), ("battery", {}), ("loadpoint", {"loadpoint": "openwb"}), ("vehicle", {"vehicle": "ex30"}))
+    for mode, cfg in cases:
+        seen = {}
+        for name, scale in (("as reported", None), ("kW and MWh", {"W": ["kW", 1e-3], "kWh": ["MWh", 1e-3], "kW": ["W", 1e3]}), ("MW and Wh", {"W": ["MW", 1e-6], "kWh": ["Wh", 1e3], "kW": ["MW", 1e-3]})):
+            page = new_page(browser, 480, 2400)
+            errors = open_card(page, port, config={"mode": mode, **cfg}, battery_ext=mode == "battery", vehicle_device=mode == "vehicle",
+                               set={"sensor.evcc_openwb_session_energy": "2.8", "sensor.evcc_openwb_charged_energy": "2.8"})
+            page.evaluate("""scale => { const h = window.__hass, states = { ...h.states };
+              if (scale) for (const [id, s] of Object.entries(states)) { const to = scale[s.attributes?.unit_of_measurement];
+                if (!id.startsWith("sensor.evcc_") || !to || isNaN(parseFloat(s.state)) || /_charge_power$/.test(id)) continue;
+                states[id] = { ...s, state: String(parseFloat(s.state) * to[1]), attributes: { ...s.attributes, unit_of_measurement: to[0] } }; }
+              h.states = states; window.__card.hass = { ...h }; window.__card._lastRenderKey = null; window.__card._render(); }""", scale)
+            settle(page)
+            # A charging power shows its own unit in the loadpoint, so it stays as it is.
+            seen[name] = page.evaluate("window.__card.shadowRoot.querySelector('ha-card').innerText.replace(/\\s+/g, ' ')")
+            t.check(not errors, f"{mode}, {name}: renders", "; ".join(errors)[:200])
+            done(page)
+        want = seen["as reported"]
+        for name in ("kW and MWh", "MW and Wh"):
+            diff = [(a, b) for a, b in zip(want.split(), seen[name].split()) if a != b][:6]
+            t.check(seen[name] == want and re.search(r"[1-9]", want), f"{mode}: {name} read the same", str(diff))
+
+
+def no_values(browser, port, t):
+    """evcc not reached: nothing is known, which is not 0."""
+    P = ["sensor.evcc_pv_power", "sensor.evcc_pv_0_power", "sensor.evcc_pv_1_power", "sensor.evcc_grid_power", "sensor.evcc_home_power",
+         "sensor.evcc_battery_power", "sensor.evcc_battery_0_power", "sensor.evcc_openwb_charge_power", "sensor.evcc_wp_charge_power"]
+    t.group("site, flow, grid - powers that are not there")
+    for state in ("unavailable", "unknown", "0"):
+        gone = state != "0"
+        for mode in ("site", "flow", "grid"):
+            page = new_page(browser, 480, 1800)
+            errors = open_card(page, port, config={"mode": mode}, set={id: state for id in P})
+            got = page.evaluate("""() => { const r = window.__card.shadowRoot, t = s => [...r.querySelectorAll(s)].map(e => e.textContent.replace(/\\s+/g, " ").trim());
+              return { vals: t(".site-section-total, .site-section:not(:last-child) .site-row-pw, .s2-chip-sub"), net: t(".s2-net-value, .s2-net-status, .s2-pv-badge") }; }""")
+            powers = [v.split(" · ")[0] for v in got["vals"] if "kWh" not in v]
+            t.check(len(powers) >= 4 and all((v == "–") if gone else v in ("0 W", "0.0 kW", "Ruhe") or v.startswith("0") for v in powers) and not errors,
+                    f"{mode}, {state}: {'dashes' if gone else 'zeros'}", json.dumps(got, ensure_ascii=False))
+            if mode == "grid":
+                t.check(got["net"] == (["–", "nicht verfügbar", "– % Solar"] if gone else ["–", "Netzunabhängig", "0 % Solar"]), f"grid, {state}: the status", json.dumps(got["net"], ensure_ascii=False))
+            done(page)
+    t.group("slider - settings that are not there")
+    page = new_page(browser, 480, 2000)
+    errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb", "charge_current_settings": "expanded"})
+    read = lambda: page.evaluate("Object.fromEntries([...window.__card.shadowRoot.querySelectorAll('input[type=range][data-entity]')].map(i => [i.dataset.entity, i.nextElementSibling.textContent.trim()]))")
+    was = read()
+    page.evaluate("""ids => { const h = window.__hass, states = { ...h.states }; for (const id of ids) states[id] = { ...states[id], state: "unavailable" }; h.states = states; window.__card.hass = { ...h }; }""", list(was))
+    settle(page); now = read()
+    t.check(len(was) >= 4 and all(v != "–" for v in was.values()) and set(was) - set(now) <= {"number.evcc_openwb_solar_share"} and set(now.values()) == {"–"} and not errors, "each slider reads a dash while its entity is unavailable", json.dumps([was, now], ensure_ascii=False))
+    done(page)
+
+
+def pv_total(browser, port, t):
+    """Several PV plants: evcc's total counts, the plants only stand in for it."""
+    t.group("site - generation of several plants")
+    P0, P1, ALL = "sensor.evcc_pv_0_energy", "sensor.evcc_pv_1_energy", "sensor.evcc_pv_energy"
+    for name, vals, want in (("evcc's total", {P0: "100", P1: "50", ALL: "400"}, "400 kWh"), ("one plant without a counter", {P0: "100", ALL: "400"}, "400 kWh"),
+                             ("no total", {P0: "100", P1: "50", ALL: None}, "150 kWh"), ("total unavailable", {P0: "100", P1: "50", ALL: "unavailable"}, "150 kWh"),
+                             ("a plant unavailable too", {P0: "100", P1: "unavailable", ALL: "unavailable"}, "–")):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": "site"})
+        page.evaluate("""vals => { const h = window.__hass, states = { ...h.states }, entities = { ...h.entities };
+          for (const [id, v] of Object.entries(vals)) { if (v === null) { delete states[id]; delete entities[id]; continue; }
+            states[id] = { entity_id: id, state: v, attributes: { unit_of_measurement: "kWh" } }; entities[id] = { entity_id: id, platform: "evcc_intg" }; }
+          h.states = states; h.entities = entities; window.__card.hass = { ...h }; }""", vals)
+        settle(page)
+        got = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.site-row')].filter(r => /pv.*_energy$/.test(r.dataset.moreInfo ?? '')).map(r => r.querySelector('.site-row-pw').textContent.trim())")
+        t.check(got == [want] and not errors, f"{name}: {want}", str(got))
+        done(page)
+
+
+def smart_cost_active(browser, port, t):
+    """evcc compares the limit with its planner tariff, not with the grid tariff."""
+    t.group("loadpoint - smart cost limit active")
+    for limit, on, tariff, want in (("0.25", "on", "0.40", True), ("0.25", "off", "0.10", False), ("0.25", "unavailable", "0.10", False),
+                                    ("unknown", "on", "-0.05", False), ("-0.02", "on", "0.20", True)):
+        page = new_page(browser, 480, 2000)
+        errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"}, set={"number.evcc_openwb_smart_cost_limit": limit,
+                           "binary_sensor.evcc_openwb_smart_cost_active": on, "sensor.evcc_tariff_grid": tariff})
+        got = page.evaluate("""() => { const r = window.__card.shadowRoot; return [r.querySelector('.smart-cost-chip')?.classList.contains('active') ?? null, !!r.querySelector('[data-lp-smart-cost-section] .smart-active-hint')]; }""")
+        t.check(got == [None if limit == "unknown" else want, want] and not errors, f"limit {limit}, evcc says {on}, grid tariff {tariff}: {'active' if want else 'not active'}", str(got))
+        done(page)
+
+
+def phase_countdown(browser, port, t):
+    """A second phase switch with the same remaining time as the first."""
+    t.group("loadpoint - a second phase countdown")
+    for name, between in (("the action ended", {"phase_action": "inactive"}), ("the time ran out", {"phase_remaining": "0"})):
+        page = new_page(browser, 480, 1600)
+        start = datetime.datetime.fromisoformat(OPT_TIME)
+        page.clock.set_fixed_time(start)
+        errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+        n = [0]
+        def put(**kw):
+            n[0] += 1
+            page.evaluate("""([vals, stamp]) => { const h = window.__hass, states = { ...h.states };
+              for (const [k, v] of Object.entries(vals)) { const id = "sensor.evcc_openwb_" + k; if (states[id].state !== v) states[id] = { ...states[id], state: v, last_changed: stamp }; }
+              h.states = states; window.__card.hass = { ...h }; window.__card._lastRenderKey = null; window.__card._render(); }""", [kw, f"t{n[0]}"])
+            page.wait_for_timeout(80)
+            return page.evaluate("(() => { const e = window.__card.shadowRoot.querySelector('.lp-action-chip.phase span'); return e ? (Date.parse(e.dataset.countdownTarget) - Date.now()) / 1000 : null; })()")
+        at = lambda s: page.clock.set_fixed_time(start + datetime.timedelta(seconds=s))
+        first = put(phase_action="scale1p", phase_remaining="90"); at(20); later = put()
+        t.check(first == 90 and later == 70, f"{name}: the first counts down through a render", f"{first} {later}")
+        at(60); gone = put(**between); at(100); again = put(phase_action="scale1p", phase_remaining="90")
+        t.check(gone is None and again == 90 and not errors, f"{name}: the second runs its full time", f"{gone} {again}")
+        done(page)
+
+
+def negative_costs(browser, port, t):
+    """Sessions that earned money."""
+    t.group("stats - negative costs")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, mode="stats")
+    draw = lambda totals: page.evaluate("""totals => { const c = window.__card, el = document.createElement("div");
+      el.innerHTML = c._renderSessionChart(totals.map((v, i) => ({ total: v, seg: { total: v }, labelStr: String(i), tick: false })), "cost", "€");
+      const r = [...el.querySelectorAll("rect:not(.evcc-bar)")].map(e => ["y", "height"].map(a => +e.getAttribute(a)));
+      const axis = [...el.querySelectorAll('text[text-anchor="end"]')].map(e => [e.textContent, +e.getAttribute("y") - 3]).slice(0, -1);
+      return { r, axis, zero: axis.find(a => a[0] === "0" || /^0[.,]0+$/.test(a[0]))?.[1] }; }""", totals)
+    for name, totals in (("mixed", [1.5, -0.8, 3]), ("only negative", [-0.4, -2]), ("tiny", [-0.02, 0.05])):
+        g = draw(totals); z = g["zero"]
+        ok = z is not None and len(g["r"]) == len(totals) and all(h > 0 and (abs(y - z) < .2 if v < 0 else abs(y + h - z) < .2) for (y, h), v in zip(g["r"], totals))
+        t.check(ok and all(12 <= y and y + h <= 102.1 for y, h in g["r"]), f"{name}: each bar on its side of zero, inside the chart", json.dumps(g))
+        ratio = [h / abs(v) for (y, h), v in zip(g["r"], totals)]
+        t.check(max(ratio) / min(ratio) < 1.05, f"{name}: one scale", str(ratio))
+    g = draw([0.5, 2])
+    t.check(g["zero"] == 102 and len(g["axis"]) >= 3, "without them zero is the bottom line", json.dumps(g["axis"]))
+    page.evaluate("""() => { const c = window.__card, own = c._renderSessionChart; c._renderSessionChart = function (b, m, cur, s) { b.forEach((x, i) => { x.total = i ? 1 : -0.5; x.seg = { total: x.total }; }); return own.call(this, b, "cost", "€", s); }; c._render(); }""")
+    page.locator(in_card('.evcc-bar[data-idx="0"]')).hover(); page.wait_for_timeout(60)
+    tip = page.locator(in_card(".evcc-chart-tooltip"))
+    t.check(tip.is_visible() and "-0.50 €" in tip.inner_text() and not errors, "the tooltip names it", tip.inner_text() if tip.is_visible() else "hidden")
+    done(page)
+
+
+def charging_time(browser, port, t):
+    """A short charging time is no 0 h."""
+    t.group("stats, vehicle - charging time below an hour")
+    DUR = "sensor.evcc_cstotal_ex30_charging_sessions_vehicle_chargeduration"
+    for sec, want in ((0, "0 s"), (1200, "20 min"), (3540, "59 min"), (3600, "1 h"), (9000, "3 h")):
+        page = new_page(browser, 480, 2000)
+        errors = open_card(page, port, config={"mode": "vehicle", "vehicle": "ex30"}, set={DUR: str(sec)})
+        veh = page.locator(in_card(f'.vehicle-totals [data-more-info="{DUR}"] .si-value')).inner_text().strip()
+        stats = page.evaluate("""sec => { const c = window.__card, own = c._sessionStats; c._sessionStats = function (...a) { return { ...own.apply(this, a), seconds: sec }; };
+          const s = [{ created: new Date().toISOString(), finished: new Date().toISOString(), chargedEnergy: 3, vehicle: "a", loadpoint: "b" }], el = document.createElement("div");
+          el.innerHTML = c._renderStatsBlockSessions(s); return [...el.querySelectorAll(".stats-totals .si-label")].find(e => e.textContent === c._t("vehicleChargeDuration"))?.nextElementSibling.textContent; }""", sec)
+        t.check(veh == want and stats == want and not errors, f"{sec} s: {want}", f"{veh} {stats} {errors}")
+        done(page)
+
+
+def heating_empty(browser, port, t):
+    """ha-evcc answers an error of evcc with an empty list."""
+    t.group("stats - an empty energy history")
+    for name, scope, blank, want in (("everything empty", "total", "all", "note"), ("everything empty, a month", "month", "all", "note"),
+                                     ("the month failed", "month", "day", "note"), ("nothing empty", "month", None, "chart"),
+                                     ("a month without heating", "month", "quiet", "none")):
+        page = new_page(browser, 480, 1600)
+        open_card(page, port, config={"mode": "stats", "stats_period": scope}, energy_history=True)
+        got = page.evaluate("""async ([blank]) => { const c = window.__card, h = window.__hass, own = h.callWS.bind(h), now = new Date();
+          h.callWS = async m => { if (m.type !== "evcc_intg/energy_history") return own(m);
+            if (blank === "all" || (blank === "day" && m.aggregate === "day") || (blank === "quiet" && m.aggregate === "day")) return { series: [] };
+            const r = await own(m); if (blank === "quiet") for (const s of r.series) s.data = s.data.filter(d => { const x = new Date(d.start); return x.getMonth() !== now.getMonth() || x.getFullYear() !== now.getFullYear(); }); return r; };
+          for (const k of Object.keys(c._wsCache)) delete c._wsCache[k];
+          c._statsKind = "heating"; if (blank === "quiet") { c._statsYearSel = now.getFullYear(); c._statsMonthSel = now.getMonth(); }
+          c._render(); await new Promise(r => setTimeout(r, 500)); c._render(); await new Promise(r => setTimeout(r, 300)); c._render();
+          const r = c.shadowRoot; return { kind: c._statsKindCur(), note: r.querySelector(".stats-note")?.textContent ?? null, none: r.querySelector(".stats-chart-loading")?.textContent ?? null, chart: !!r.querySelector(".stats-chart-svg") }; }""", [blank])
+        ok = {"note": got["note"] == "Statistik nicht verfügbar" and not got["chart"], "chart": got["chart"] and not got["note"],
+              "none": got["none"] == "Keine Heizenergie" and not got["note"]}[want]
+        t.check(got["kind"] == "heating" and ok, f"{name}: {want}", json.dumps(got, ensure_ascii=False))
+        done(page)
+
+
+def language_numbers(browser, port, t):
+    """The configured language counts for numbers and times as well."""
+    t.group("config - language of numbers and times")
+    cases = (("loadpoint", {"loadpoint": "openwb"}), ("battery", {}), ("optimizer", {}), ("forecast", {}), ("plan", {"loadpoint": "openwb"}), ("stats", {"stats_period": "month"}), ("vehicle", {"vehicle": "ex30"}), ("grid", {}))
+    for mode, cfg in cases:
+        out = {}
+        for name, hass, lang in (("set", "de", "en"), ("english", "en", None), ("german", "de", None)):
+            page = new_page(browser, 480, 2600); page.clock.set_fixed_time(OPT_TIME)
+            kw = {"optimizer": "plan"} if mode == "optimizer" else {"battery_ext": True, "optimizer": True} if mode == "battery" else {}
+            errors = open_card(page, port, config={"mode": mode, **cfg, **({"language": lang} if lang else {})}, lang=hass,
+                               set={"number.evcc_openwb_smart_cost_limit": "0.255"}, **kw)
+            # HA itself names the vehicle of the select, in its own language.
+            out[name] = page.evaluate("window.__card.shadowRoot.querySelector('ha-card').innerText.replace(/\\s+/g, ' ')")
+            t.check(not errors, f"{mode}, {name}: renders", "; ".join(errors)[:200])
+            done(page)
+        diff = [(a, b) for a, b in zip(out["set"].split(), out["english"].split()) if a != b][:6]
+        t.check(out["set"] == out["english"] and out["set"] != out["german"], f"{mode}: reads as in an English Home Assistant", str(diff))
+    for lang in ("de_DE", "no such language", "x"):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": "battery", "language": lang})
+        t.check(not errors and page.locator(in_card(".batt-chart-svg")).count() == 1, f"language {lang!r}: the card renders", "; ".join(errors)[:200])
+        done(page)
+
+
+def chart_touch(browser, port, t):
+    """The tooltip of the statistics chart, tapped."""
+    t.group("stats - the tooltip by touch")
+    ctx = browser.new_context(viewport={"width": 480, "height": 1400}, timezone_id=TIMEZONE, locale=LOCALE, has_touch=True)
+    ctx.route("**/favicon.ico", lambda r: r.fulfill(status=204))
+    page = ctx.new_page()
+    errors = open_card(page, port, mode="stats"); page.wait_for_timeout(600)
+    bars = page.evaluate("window.__card._statsChartData.buckets.map((b, i) => b.total > 0 ? i : -1).filter(i => i >= 0)")
+    bar  = lambda i: page.locator(in_card(f'.evcc-bar[data-idx="{i}"]'))
+    shown = lambda: page.evaluate("(() => { const e = window.__card.shadowRoot.querySelector('.evcc-chart-tooltip'); return e.hidden ? null : e.dataset.activeBar; })()")
+    a, b = bars[0], bars[-1]
+    steps = []
+    for i in (a, a, a, b):
+        bar(i).tap(); page.wait_for_timeout(80); steps.append(shown())
+    t.check(steps == [f"i{a}", None, f"i{a}", f"i{b}"], "a tap shows it, another on the same bar hides it, one on another bar moves it", str(steps))
+    bar(a).hover(); page.wait_for_timeout(50)
+    t.check(shown() == f"i{a}" and not errors, "the mouse shows it on hover", str(shown()))
+    ctx.close()
+
+
+def plan_delete(browser, port, t):
+    """A delete evcc or ha-evcc refuses has to be seen where it was asked for."""
+    PLAN = {"sensor.evcc_openwb_effective_plan_time": "2026-09-19T08:00:00+00:00", "sensor.evcc_openwb_effective_plan_soc": "70",
+            "sensor.evcc_openwb_vehicle_plans_time": "2026-09-19T08:00:00+00:00"}
+    t.group("plan - a delete that fails")
+    for kind in ("vehicle", "loadpoint", "no index"):
+        page = new_page(browser, 480, 1600)
+        open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
+        page.evaluate("""kind => { const c = window.__card; window.__refuse = true;
+          if (kind !== "vehicle") { const r = c._renderPlanBlock; c._renderPlanBlock = function (...a) { const h = r.apply(this, a); this._planState.openwb.vehicle = null; return h; }; c._render(); }
+          if (kind === "no index") c._lpIndexMap = {};
+          for (const name of ["_deleteVehiclePlan", "_deleteLoadpointPlan"]) { const own = c[name];
+            c[name] = function (...a) { return window.__refuse ? Promise.reject(new Error("evcc says no")) : own.apply(this, a); }; } }""", kind)
+        text  = lambda sel: page.evaluate("s => window.__card.shadowRoot.querySelector(s)?.textContent.trim() ?? null", sel)
+        before = [text(".plan-badge"), text("button.plan-soc-val")]
+        page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(100)
+        err = text(".plan-error") or ""
+        want = "evcc says no" if kind != "no index" else "zuordnen"
+        t.check(want in err and [text(".plan-badge"), text("button.plan-soc-val")] == before, f"{kind}: the block says it, the plan stays", f"{err!r} {before}")
+        if kind == "vehicle":
+            page.evaluate("window.__refuse = false")
+            page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(200)
+            t.check(text(".plan-error") is None and svc(page)[-1]["service"] == "del_vehicle_plan", "the next one works and the note is gone", str(text(".plan-error")))
+        done(page)
+
+
+def priority_keys(browser, port, t):
+    """The priority list without a pointer."""
+    t.group("priority - by keyboard")
+    O, W = "number.evcc_openwb_priority", "number.evcc_wp_priority"
+    page = new_page(browser, 480, 700)
+    errors = open_card(page, port, mode="priority")
+    seen = lambda: page.evaluate("(() => { const r = window.__card.shadowRoot, h = r.activeElement; return [[...r.querySelectorAll('.priority-row')].map(e => e.dataset.lp).join(), h?.closest('.priority-row')?.dataset.lp ?? null, h?.getAttribute('aria-label') ?? null]; })()")
+    page.locator(in_card('.priority-row[data-lp="wp"] .priority-handle')).focus()
+    for key, order, place in (("ArrowDown", "openwb,wp", 2), ("ArrowUp", "wp,openwb", 1), ("ArrowUp", "wp,openwb", 1), ("End", "openwb,wp", 2), ("Home", "wp,openwb", 1)):
+        page.keyboard.press(key); page.wait_for_timeout(60)
+        got = seen()
+        t.check(got[:2] == [order, "wp"] and f"Platz {place} von 2" in (got[2] or ""), f"{key}: {order}, the focus stays with the row", json.dumps(got, ensure_ascii=False))
+    t.check(not svc(page), "nothing is written while it moves")
+    page.keyboard.press("Enter"); page.keyboard.press(" "); page.wait_for_timeout(60)
+    t.check(seen()[0] == "wp,openwb" and not svc(page), "Enter and Space do nothing", str(seen()))
+    page.locator(in_card("[data-priority-apply]")).click(); page.wait_for_timeout(200)
+    t.check({c["data"]["entity_id"]: c["data"]["value"] for c in svc(page)} == {W: 1, O: 0} and not errors, "apply writes the order", json.dumps(svc(page)))
+    done(page)
+    page = new_page(browser, 480, 700)
+    open_card(page, port, mode="priority", set={W: "unavailable"})
+    page.locator(in_card('.priority-row[data-lp="openwb"] .priority-handle')).focus(); page.keyboard.press("ArrowDown"); page.keyboard.press("Home"); page.wait_for_timeout(60)
+    t.check(page.evaluate("window.__card._priorityDraft ?? null") is None, "a value missing: nothing moves", str(seen()))
+    done(page)
+
+
+def a11y(browser, port, t):
+    """Every control says what it is, not only what it stands at."""
+    t.group("accessibility - every control has a name")
+    for cfg, kw in (({"mode": "loadpoint", "loadpoint": "openwb", "charge_current_settings": "expanded"}, {"set": {"select.evcc_openwb_battery_boost_limit": "80", "number.evcc_openwb_smart_cost_limit": "0.2"}}),
+                    ({"mode": "compact", "loadpoint": "openwb"}, {}), ({"mode": "loadpoint", "loadpoint": "wp"}, {}), ({"mode": "battery"}, {"battery_ext": True, "optimizer": True, "automatic": "off"}), ({"mode": "optimizer"}, {"optimizer": True, "automatic": "off"}),
+                    ({"mode": "forecast"}, {}), ({"mode": "vehicle", "vehicle": "ex30"}, {"vehicle_device": True}), ({"mode": "site"}, {}), ({"mode": "flow"}, {}), ({"mode": "grid"}, {}), ({"mode": "stats"}, {}),
+                    ({"mode": "plan", "loadpoint": "openwb"}, {}), ({"mode": "repeatplan", "vehicle": "ex30"}, {}), ({"mode": "priority"}, {}), ({"mode": "debug"}, {})):
+        page = new_page(browser, 480, 2600)
+        errors = open_card(page, port, config=cfg, **kw)
+        got = page.evaluate("""() => { const out = { n: 0, bare: [] }, r = window.__card.shadowRoot;
+          for (const e of r.querySelectorAll("button, input, select, textarea, [role=button], [role=switch], [tabindex='0']")) {
+            out.n++;
+            const given = (e.getAttribute("aria-label") || e.getAttribute("title") || "").trim(), own = (e.closest("label") ?? e).textContent.replace(/\\s+/g, " ").trim();
+            const state = e.matches("input, select, textarea, .toggle, .phase-btn, .batt-discharge-toggle") && !e.closest("label");
+            if (!(state ? given : given || /[\\p{L}\\p{N}–]/u.test(own) || e.querySelector("title, [aria-label]"))) out.bare.push(e.outerHTML.slice(0, 110));
+          } return out; }""")
+        t.check(not got["bare"] and not errors, f"{cfg['mode']}: {got['n']} controls, each with a name", str(got["bare"][:5]))
+        done(page)
+    t.group("accessibility - a slider says its value")
+    page = new_page(browser, 480, 2600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb", "charge_current_settings": "expanded"}, set={"select.evcc_openwb_battery_boost_limit": "80", "number.evcc_openwb_smart_cost_limit": "0.2"})
+    pairs = lambda: page.evaluate("[...window.__card.shadowRoot.querySelectorAll('input[type=range]')].map(i => [i.getAttribute('aria-valuetext'), i.nextElementSibling.textContent.trim()])")
+    first = pairs()
+    page.evaluate("window.__card.shadowRoot.querySelectorAll('input[type=range]').forEach(i => { i.value = i.max; i.dispatchEvent(new Event('input')); })")
+    second = pairs()
+    t.check(len(first) >= 5 and all(a == b for a, b in first + second) and first != second, "the value as it is shown, at rest and while it moves", json.dumps([first, second], ensure_ascii=False))
+    done(page)
+
+
+def pressed_state(browser, port, t):
+    """aria-pressed and aria-expanded say what the card draws."""
+    t.group("accessibility - pressed and expanded")
+    wrong = lambda page: page.evaluate("""() => { const out = [], r = window.__card.shadowRoot;
+      for (const e of r.querySelectorAll(".compact-tab, .mode-btn, .pill-btn, .phase-btn, .stats-period-tab, .toggle, .boost-activate-btn, .current-toggle-btn")) {
+        const on = e.classList.contains("active") || e.classList.contains("on"), a = e.getAttribute(e.matches(".current-toggle-btn") ? "aria-expanded" : "aria-pressed");
+        if (a !== String(on)) out.push([e.className, a]); }
+      for (const e of r.querySelectorAll('[data-action="toggle-site"]')) if (e.getAttribute("aria-expanded") !== String(r.querySelector(".site-table").style.display !== "none")) out.push([e.className]);
+      return out; }""")
+    for cfg, clicks, kw in (({"mode": "loadpoint", "loadpoint": "openwb"}, [".current-toggle-btn", ".mode-btn:not(.active)", ".phase-btn:not(.active)", ".boost-activate-btn", ".ac-btn:not(.active)", ".current-toggle-btn"], {"set": {"select.evcc_openwb_battery_boost_limit": "80"}}),
+                            ({"mode": "compact", "loadpoint": "openwb"}, [".compact-tab:not(.active)", ".smart-cost-chip"], {"set": {"number.evcc_openwb_smart_cost_limit": "0.2"}}),
+                            ({"mode": "stats"}, [".stats-period-tab:not(.active)"], {}), ({"mode": "plan", "loadpoint": "openwb"}, [".toggle"], {}), ({"mode": "repeatplan", "vehicle": "ex30"}, [".toggle"], {}),
+                            ({"mode": "site"}, [".flow-wrap-clickable"], {}), ({"mode": "flow"}, [], {})):
+        page = new_page(browser, 480, 2600)
+        errors = open_card(page, port, config=cfg, **kw)
+        bad = [("start", wrong(page))]
+        for sel in clicks:
+            el = page.locator(in_card(sel)).first
+            if not el.count(): bad.append((sel, "missing")); continue
+            page.evaluate("s => window.__card.shadowRoot.querySelector(s).click()", sel); bad.append((sel, wrong(page)))
+            settle(page); bad.append((sel + " settled", wrong(page)))
+        if cfg["mode"] == "flow": page.evaluate("window.__card._toggleSite()"); bad.append(("toggle", wrong(page)))
+        t.check(not [b for b in bad if b[1]] and not errors, f"{cfg['mode']}: as drawn, at the start and after each click", json.dumps([b for b in bad if b[1]])[:300])
+        done(page)
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    page.evaluate("() => { const c = window.__card; c._setSelectOption = () => Promise.reject(new Error('no')); c.shadowRoot.querySelector('.mode-btn:not(.active)').click(); }")
+    page.wait_for_timeout(100)
+    t.check(not wrong(page) and page.locator(in_card('.mode-btn[aria-pressed="true"]')).count() == 1, "a failed write puts the mark back", str(wrong(page)))
+    done(page)
+
+
+def price_labels(browser, port, t):
+    """The axis labels of the price lane with prices close to zero."""
+    t.group("optimizer - price labels close to zero")
+    page = new_page(browser, 480, 1600); page.clock.set_fixed_time(OPT_TIME)
+    open_card(page, port, mode="optimizer", optimizer="plan")
+    labels = lambda lo, hi: page.evaluate("""([lo, hi]) => { const c = window.__card, { m, page, sel } = c._optLast, el = document.createElement("div");
+      el.innerHTML = c._renderOptChart({ ...m, priceFixed: false, pN: m.pN.map((_, k) => k % 2 ? lo : hi) }, page, sel);
+      return [...el.querySelector(".opt-chart-svg").querySelectorAll('text[text-anchor="end"]')].map(e => [e.textContent, +e.getAttribute("y"), +e.previousElementSibling.getAttribute("y1")]); }""", [lo, hi])
+    for lo, hi, n, moved in ((-.004, .32, 3, True), (-.05, .34, 3, True), (-.2, .01, 3, True), (-.15, .30, 3, False), (.05, .3, 2, False), (-.3, -.1, 2, False)):
+        got = labels(lo, hi); ys = sorted(y for _, y, _ in got)
+        off = {s: abs(y - 3.85 - line) for s, y, line in got}
+        t.check(len(got) == n and all(b - a >= 11 for a, b in zip(ys, ys[1:])) and (off["0"] > .2) == moved and off["0"] <= 12.1 and all(v <= .2 for s, v in off.items() if s != "0"),
+                f"{lo} to {hi}: {n} labels, each readable", json.dumps(got))
+    done(page)
+
+
+def instance_switch(browser, port, t):
+    """`prefix` set, changed and dropped again on a running card: the entities it
+    shows and the entry id behind its plans always name the same installation."""
+    t.group("instances - prefix and entry id move together")
+    page = new_page(browser, 480, 1200)
+    errors = open_card(page, port, config={"mode": "plan", "loadpoint": "openwb", "prefix": "evcc2_"}, second={"prefix": "evcc2_"})
+    page.wait_for_timeout(300)
+    now = lambda: page.evaluate("""() => { const c = window.__card; c._render();
+      return { prefix: c._getPrefix(), entry: c._entryId, known: c._evccInstances.find(i => i.prefix === c._getPrefix())?.entryId }; }""")
+    first = now()
+    t.check(first["prefix"] == "evcc2_" and first["entry"] == first["known"], "a configured prefix brings its entry", json.dumps(first))
+    page.evaluate("window.__card.setConfig({ mode: 'plan', loadpoint: 'openwb' })"); settle(page)
+    plain = now()
+    t.check(plain["prefix"] == "evcc_" and plain["entry"] == plain["known"] != first["entry"],
+            "the prefix dropped: entities and entry go back to the first installation", json.dumps(plain))
+    page.evaluate("window.__card.setConfig({ mode: 'plan', loadpoint: 'openwb', prefix: 'evcc2_' })"); settle(page)
+    t.check(now() == first, "and with the prefix set again to the second", json.dumps(now()))
+
+    # The config changes while the registry is still being read.
+    for start, then, want in (("evcc2_", None, "evcc_"), (None, "evcc2_", "evcc2_")):
+        got = page.evaluate("""async ([start, then]) => {
+          const cfg = p => ({ mode: "plan", loadpoint: "openwb", ...(p ? { prefix: p } : {}) });
+          const c = document.createElement("evcc-card"), h = window.__hass;
+          let go; const gate = new Promise(r => { go = r; });
+          const hass = { ...h, callWS: async m => { if (m.type === "config/entity_registry/list") await gate; return h.callWS(m); } };
+          c.setConfig(cfg(start)); c.hass = hass; document.body.appendChild(c);
+          await new Promise(r => setTimeout(r, 50));
+          c.setConfig(cfg(then)); go();
+          await new Promise(r => setTimeout(r, 600));
+          const out = { prefix: c._getPrefix(), entry: c._entryId, known: c._evccInstances.find(i => i.prefix === c._getPrefix())?.entryId };
+          c.remove(); return out; }""", [start, then])
+        t.check(got["prefix"] == want and got["entry"] == got["known"], f"prefix {start} changed to {then} while the registry is read: {want} with its entry", json.dumps(got))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
     done(page)
 
 
@@ -1846,6 +2540,43 @@ def lifecycle(browser, port, t):
     t.check("5151" in (page.evaluate("window.__card._lastRenderKey") or ""), "re-mount renders the update that was pending at detach")
     t.check(not errors, "no console errors across the re-mounts", "; ".join(errors)[:200])
     done(page)
+
+    # What comes up while the card is off the page and moves no state: an answer
+    # to a request, the refresh of a view that asks on a clock, a new config.
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, mode="stats"); page.wait_for_timeout(600)
+    got = page.evaluate("""async () => {
+      const c = window.__card, host = c.parentNode, wait = ms => new Promise(r => setTimeout(r, ms));
+      let drawn = 0; const now = c._renderNow; c._renderNow = function () { drawn++; return now.call(this); };
+      const out = {};
+      // the first one settles the render key, which the answers before it did not touch
+      host.removeChild(c); host.appendChild(c); await wait(500);
+      drawn = 0; host.removeChild(c); host.appendChild(c); await wait(500); out.idle = drawn;
+      c._wsRenderTimer = setTimeout(() => {}, 500); host.removeChild(c);
+      drawn = 0; await wait(600); out.off = drawn;
+      host.appendChild(c); out.answer = drawn;
+      host.removeChild(c); drawn = 0; c._render(); c._render(); out.asked = drawn;
+      host.appendChild(c); out.timer = drawn;
+      host.removeChild(c); drawn = 0; c.setConfig({ mode: "grid" }); out.config = drawn;
+      host.appendChild(c); out.shown = drawn > 0 && !!c.shadowRoot.querySelector(".s2-chip");
+      return out; }""")
+    t.check(got["idle"] == 0, "a re-mount with nothing missed draws nothing", json.dumps(got))
+    t.check(got["off"] == 0 and got["answer"] == 1, "an answer whose render was cut off by the detach shows on the re-mount", json.dumps(got))
+    t.check(got["asked"] == 0 and got["timer"] == 1, "a timer does not draw off the page, the re-mount does, once", json.dumps(got))
+    t.check(got["config"] == 0 and got["shown"], "a config set off the page shows on the re-mount", json.dumps(got))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+    for mode, timer in (("forecast", "_fcRefreshTimer"), ("optimizer", "_optRefreshTimer")):
+        page = new_page(browser, 480, 1400)
+        if mode == "optimizer": page.clock.set_fixed_time(OPT_TIME)
+        open_card(page, port, config={"mode": mode}, **({"optimizer": "plan"} if mode == "optimizer" else {})); page.wait_for_timeout(300)
+        alive = page.evaluate("""async timer => { const c = window.__card, host = c.parentNode;
+          const before = !!c[timer]; host.removeChild(c);
+          clearTimeout(c[timer]); c[timer] = null; c._render();   // the clock runs out off the page
+          host.appendChild(c); await new Promise(r => setTimeout(r, 400));
+          return [before, !!c[timer]]; }""", timer)
+        t.check(alive == [True, True], f"{mode}: the refresh goes on after a detach that outlasted it", str(alive))
+        done(page)
 
     # The site and flow views fold their detail table on a click on the flow
     # graphic. That used to be an inline onclick through a global registry, which
@@ -2657,13 +3388,13 @@ def editor(browser, port, t):
         sec(name).locator("summary").first.click()
 
     # --- selects -----------------------------------------------------------------
-    for sel, value in (("language", "en"), ("size", "large"), ("disabled_loadpoints", "dim"),
+    for sel, value in (("language", "en"), ("size", "large"),
                        ("charge_current_settings", "expanded")):
         before = count()
         fm(sel).select_option(value)
         t.check(last().get(sel) == value and count() == before + 1,
                 f"{sel} writes config.{sel} in one event", json.dumps({k: last().get(k) for k in (sel,)}))
-    for sel in ("language", "size", "disabled_loadpoints"):
+    for sel in ("language", "size"):
         fm(sel).select_option("__unset")
         t.check(sel not in last(), f"{sel} back to its default drops the key", json.dumps(last()))
 
@@ -2715,6 +3446,37 @@ def editor(browser, port, t):
     page.evaluate(wp_off, True)
     mount({"mode": "loadpoint", "loadpoint": "wp"})
     t.check(fm("disabled_loadpoints").count() == 1, "for one loadpoint disabled in evcc, disabled_loadpoints is offered", "")
+    # Offered only where it changes the card: the loadpoint and compact modes
+    # with the loadpoint they would draw disabled in evcc.
+    offered = lambda: fm("disabled_loadpoints").count() == 1
+    LP_MODES = ("loadpoint", "compact", "plan", "priority")
+    OTHERS = ("site", "flow", "grid", "battery", "optimizer", "forecast", "vehicle", "stats", "repeatplan", "debug")
+    got = {}
+    for mode in LP_MODES:
+        for lp in (None, "openwb", "wp"):
+            mount({"mode": mode, **({"loadpoint": lp} if lp else {})})
+            got[f"{mode} {lp}"] = offered()
+    for mode in OTHERS:
+        mount({"mode": mode}); got[mode] = offered()
+    t.check([k for k, v in got.items() if v] == ["loadpoint wp", "compact wp"],
+            "disabled_loadpoints is offered for a disabled loadpoint in the loadpoint and compact modes only", json.dumps(got))
+    # Kept through modes that do not offer it.
+    mount({"mode": "loadpoint", "loadpoint": "wp"})
+    fld('ha-form details[data-section="section_content"]').evaluate("d => { d.open = true; }")
+    fm("disabled_loadpoints").select_option("dim")
+    for mode in ("plan", "compact"):
+        fm("mode").select_option(mode); page.wait_for_timeout(200)
+    t.check(last() == {"mode": "compact", "loadpoint": "wp", "disabled_loadpoints": "dim"} and fm("disabled_loadpoints").input_value() == "dim",
+            "a value set stays through a mode that does not offer it", json.dumps(last()))
+    fm("disabled_loadpoints").select_option("__unset")
+    t.check("disabled_loadpoints" not in last(), "disabled_loadpoints back to its default drops the key", json.dumps(last()))
+    page.evaluate(wp_off.replace("evcc_wp", "evcc_openwb"), True)
+    got = {}
+    for mode in LP_MODES:
+        mount({"mode": mode}); got[mode] = offered()
+    t.check(got == {"loadpoint": True, "compact": True, "plan": False, "priority": False},
+            "with every loadpoint disabled and none picked it is offered as well", json.dumps(got))
+    page.evaluate(wp_off.replace("evcc_wp", "evcc_openwb"), False)
     page.evaluate(wp_off, False)
     mount({"mode": "loadpoint", "loadpoints": "openwb"})
     t.check(fm("loadpoint").input_value() == "openwb" and count() == 0, "the shorthand of one shows as that loadpoint, not rewritten", fm("loadpoint").input_value())
@@ -2885,6 +3647,55 @@ def editor(browser, port, t):
     fm("vehicle").select_option("id7")
     t.check(last().get("vehicle") == "id7" and "repeating_plan_vehicles" not in last(),
             "a vehicle picked beside a leftover list drops the list", json.dumps(last()))
+    # A list of several from before 0.10.0: the card refuses it, so the editor
+    # selects none of them. The first name shown as picked could not be picked,
+    # as choosing what a select already shows changes nothing.
+    takes = lambda: page.evaluate("""(c) => { try { document.createElement("evcc-card").setConfig(c); return true; }
+      catch (e) { return e.message; } }""", last())
+    for mode, key, field, names in (("loadpoint", "loadpoints", "loadpoint", ["openwb", "wp"]), ("compact", "loadpoints", "loadpoint", ["openwb", "wp"]),
+                                    ("plan", "loadpoints", "loadpoint", ["openwb", "wp"]),
+                                    ("repeatplan", "repeating_plan_vehicles", "vehicle", ["ex30", "id7"])):
+        for name in names:
+            mount({"mode": mode, key: names})
+            t.check(fm(field).input_value() == "__unset" and count() == 0,
+                    f"{mode}: a list of several selects none and is not rewritten", f"{fm(field).input_value()}, {count()} events")
+            fm(field).select_option(name); page.wait_for_timeout(200)
+            t.check(last() == {"mode": mode, field: name} and takes() is True,
+                    f"{mode}: {name} from the list is picked directly and the card takes it", f"{json.dumps(last())} {takes()}")
+        mount({"mode": mode, key: names[:1]})
+        t.check(fm(field).input_value() == names[0] and count() == 0,
+                f"{mode}: a list of one still shows as that one, not rewritten", fm(field).input_value())
+    # The device, the pictures and the mapping belong to the vehicle they were
+    # set for. The repeatplan mode does not show them, but a vehicle picked there
+    # must not take them along: back in the vehicle mode the card named ID7
+    # would unlock the EX30.
+    OWN = {"vehicle_device": "f1c0de00volvoex30fixture000000001", "vehicle_image": "/local/ex30.png",
+           "vehicle_image_connected": "/local/ex30_p.png", "vehicle_image_charging": "/local/ex30_c.png",
+           "vehicle_entities": {"lock": "lock.volvo_ex30_schloss"}}
+    kept = lambda: {k: v for k, v in last().items() if k in OWN}
+    for mode in ("repeatplan", "vehicle"):
+        mount({"mode": mode, "vehicle": "ex30", "title": "Auto", "vehicle_actions": True, **OWN})
+        fm("vehicle").select_option("id7"); page.wait_for_timeout(300)
+        t.check(last() == {"mode": mode, "vehicle": "id7", "title": "Auto", "vehicle_actions": True},
+                f"another vehicle in the {mode} mode drops what was set for the one before, and nothing else", json.dumps(last()))
+    mount({"mode": "vehicle", "vehicle": "ex30", **OWN})
+    fm("mode").select_option("repeatplan"); page.wait_for_timeout(300)
+    there = kept()
+    fm("title").fill("Pläne"); page.wait_for_timeout(300)
+    titled = kept()
+    fm("mode").select_option("vehicle"); page.wait_for_timeout(300)
+    t.check(there == OWN and titled == OWN and kept() == OWN and last().get("vehicle") == "ex30",
+            "the same vehicle keeps its settings through the repeatplan mode and back", json.dumps(last()))
+    mount({"mode": "repeatplan", "vehicle": "ex30", "vehicle_actions": True, **OWN})
+    fm("vehicle").select_option("id7"); page.wait_for_timeout(300)
+    fm("mode").select_option("vehicle"); page.wait_for_timeout(300)
+    locks = page.evaluate("""async (config) => {
+      const c = document.createElement("evcc-card");
+      c.setConfig(config); c.hass = window.__hass; document.body.appendChild(c);
+      await new Promise(r => setTimeout(r, 900));
+      const r = c.shadowRoot, out = { slug: r.querySelector(".vehicle-block")?.dataset.vehicle, ex30: r.innerHTML.includes("volvo_ex30") };
+      c.remove(); return out; }""", last())
+    t.check(locks == {"slug": "id7", "ex30": False}, "the card for the vehicle picked there offers nothing of the other car", json.dumps(locks))
 
     mount({"mode": "vehicle", "vehicle": "ex30", "vehicle_image_charging": "/local/ex30_c.png"})
     # Device and pictures sit in folded panels below the form, closed at first,
@@ -2930,7 +3741,46 @@ def editor(browser, port, t):
             and page.evaluate("document.querySelector('evcc-card-editor').shadowRoot.activeElement?.id") == "vehicle-image",
             "emptying the field removes the picture at once, without leaving it", json.dumps(last()))
     img.fill("javascript:alert(1)"); img.dispatch_event("change")
-    t.check("vehicle_image" not in last(), "a path the card would reject is not written, the key goes again", json.dumps(last()))
+    t.check("vehicle_image" not in last(), "a path the card would reject is not written", json.dumps(last()))
+    # A typo must not cost the picture that was there: the config keeps it, the
+    # text stays to be corrected, and a note says why it was not taken.
+    IMAGES = ("vehicle_image", "vehicle_image_connected", "vehicle_image_charging")
+    ifld = lambda key: fld(f'input[data-vehicle-image="{key}"]')
+    note = lambda key: fld(f'#{key.replace("_", "-")}-invalid').inner_text()
+    rerender = "document.querySelector('evcc-card-editor')._render()"
+    for key in IMAGES:
+        old = {"mode": "vehicle", "vehicle": "ex30", key: "/local/alt.png"}
+        mount(old)
+        fld('details[data-panel="vehicle_images"]').evaluate("d => { d.open = true; }")
+        quiet = note(key) == "" and ifld(key).get_attribute("aria-invalid") is None
+        for bad in ("local/neu.png", "http:/x/neu.png", "/local/neu auto.png", "javascript:alert(1)"):
+            ifld(key).fill(bad); ifld(key).dispatch_event("change")
+            t.check(quiet and count() == 0 and ifld(key).input_value() == bad and note(key).startswith("Nicht übernommen")
+                    and ifld(key).get_attribute("aria-invalid") == "true",
+                    f"{key}: {bad} is not taken, the picture stays, text and note show", f"{count()} events, {ifld(key).input_value()!r}, {note(key)!r}")
+        page.evaluate(rerender)
+        t.check(ifld(key).input_value() == "javascript:alert(1)" and note(key) != "" and count() == 0,
+                f"{key}: text and note survive a re-render", ifld(key).input_value())
+        ifld(key).fill("/local/neu.png"); ifld(key).dispatch_event("change")
+        t.check(last() == {**old, key: "/local/neu.png"} and note(key) == "" and ifld(key).get_attribute("aria-invalid") is None,
+                f"{key}: the corrected path is written and the note goes", json.dumps(last()))
+        ifld(key).fill("local/x.png"); ifld(key).dispatch_event("change")
+        ifld(key).fill("")
+        t.check(key not in last() and note(key) == "", f"{key}: emptying the field removes picture and note", json.dumps(last()))
+        page.evaluate(rerender)
+        t.check(ifld(key).input_value() == "", f"{key}: and nothing of it comes back", ifld(key).input_value())
+    for old in ({"vehicle_image": "/local/alt.png"}, {}):
+        mount({"mode": "vehicle", "vehicle": "ex30", **old})
+        ifld("vehicle_image").evaluate("i => { i.value = 'local/x.png'; i.dispatchEvent(new Event('change')); }")
+        fm("vehicle").select_option("id7"); page.wait_for_timeout(200)
+        t.check(last() == {"mode": "vehicle", "vehicle": "id7"} and ifld("vehicle_image").input_value() == "",
+                "another vehicle does not take over the text that was refused", f"{json.dumps(last())} {ifld('vehicle_image').input_value()!r}")
+    mount({"mode": "vehicle", "vehicle": "ex30", "vehicle_image": "/local/alt.png"})
+    ifld("vehicle_image").evaluate("i => { i.value = 'local/x.png'; i.dispatchEvent(new Event('change')); }")
+    page.evaluate("document.querySelector('evcc-card-editor').setConfig({ mode: 'vehicle', vehicle: 'ex30', vehicle_image: '/local/yaml.png' })")
+    t.check(ifld("vehicle_image").input_value() == "/local/yaml.png", "a picture changed in the YAML replaces the refused text", ifld("vehicle_image").input_value())
+    mount({"mode": "vehicle", "vehicle": "ex30"})
+    fld('details[data-panel="vehicle_images"]').evaluate("d => { d.open = true; }")
     # Home Assistant's media selector, stood in for by an element that keeps what it is given.
     page.evaluate("""() => { if (!customElements.get("ha-selector")) customElements.define("ha-selector", class extends HTMLElement {}); }""")
     page.wait_for_timeout(300)
@@ -2945,6 +3795,11 @@ def editor(browser, port, t):
     page.evaluate(f"{pick}.dispatchEvent(new CustomEvent('value-changed', {{ detail: {{ value: undefined }} }}))")
     t.check("vehicle_image" not in last(), "clearing the selector drops the key again", json.dumps(last()))
     page.evaluate(f"{pick}.dispatchEvent(new CustomEvent('value-changed', {{ detail: {{ value: {{ media_content_id: 'media-source://media_source/local/ex30.png', media_content_type: 'image/png' }} }} }}))")
+    fld('[data-vehicle-image-clear="vehicle_image"]').click()
+    ifld("vehicle_image").fill("local/x.png"); ifld("vehicle_image").dispatch_event("change")
+    page.evaluate(f"{pick}.dispatchEvent(new CustomEvent('value-changed', {{ detail: {{ value: {{ media_content_id: 'media-source://media_source/local/ex30.png', media_content_type: 'image/png' }} }} }}))")
+    t.check(ifld("vehicle_image").input_value() == "media-source://media_source/local/ex30.png" and note("vehicle_image") == "",
+            "a pick from the media replaces the refused text", ifld("vehicle_image").input_value())
     fld('[data-vehicle-image-clear="vehicle_image"]').click()
     t.check("vehicle_image" not in last() and page.evaluate(f"{pick}.value") is None,
             "the remove button also empties the media selector", json.dumps(last()))
@@ -4416,6 +5271,27 @@ def card_api(browser, port, t):
             json.dumps(pref))
     done(second)
 
+    # Without a prefix the card takes the first entry of the registry, so an
+    # entity of `evcc_` listed second has to name its installation too.
+    second = new_page(browser, 480, 900)
+    open_card(second, port, config={"mode": "loadpoint"}, second={"prefix": "evcc2_", "first": True})
+    named = second.evaluate("""async () => {
+      const fn  = window.customCards.find(c => c.type === "evcc-card").getEntitySuggestion;
+      const out = {};
+      for (const [key, id] of [["lp", "sensor.evcc_openwb_charge_power"], ["site", "sensor.evcc_grid_power"]]) {
+        const config = fn(window.__hass, id)[0].config;
+        const card = document.createElement("evcc-card");
+        card.setConfig(config); card.hass = window.__hass; document.body.appendChild(card);
+        await new Promise(r => setTimeout(r, 400));
+        out[key] = { prefix: config.prefix, shown: card._getPrefix(), entry: card._entryId };
+        card.remove();
+      }
+      return { ...out, plain: window.__card._getPrefix() };
+    }""")
+    t.check(named["plain"] == "evcc2_" and all(named[k]["prefix"] == "evcc_" and named[k]["shown"] == "evcc_" for k in ("lp", "site")),
+            "with two installations a suggestion for evcc_ names it, whichever the registry lists first", json.dumps(named))
+    done(second)
+
     # ha-evcc slugifies the config entry title into the prefix, so a two-word
     # title gives a prefix with an underscore of its own. Cut from the id alone,
     # "my_evcc_openwb_charge_power" would read as prefix "my_" plus loadpoint
@@ -4737,6 +5613,124 @@ def editor_vehicle_map(browser, port, t):
     done(page)
 
 
+def editor_focus(browser, port, t):
+    """The parts below the form are built anew on a change. The focus stays on the
+    control that was used, or goes to its neighbour when that control is gone,
+    with the config handed back at once, a little later, or not at all."""
+    t.group("editor - keyboard focus in the vehicle section")
+    page = new_page(browser, 480, 2400)
+    open_card(page, port, config={"mode": "vehicle", "vehicle": "ex30"})
+
+    def mount(config, back):
+        page.evaluate("""async ([config, back]) => {
+          document.querySelectorAll("evcc-card-editor").forEach(e => e.remove());
+          const ed = document.createElement("evcc-card-editor");
+          window.__cfg = [];
+          ed.addEventListener("config-changed", e => {
+            const c = JSON.parse(JSON.stringify(e.detail.config)); window.__cfg.push(c);
+            if (back === "sync") ed.setConfig(c);
+            if (back === "later") Promise.resolve().then(() => ed.setConfig(c));
+          });
+          ed._vehicleMapOpen = true;
+          ed._panelsOpen = { vehicle_device: true, vehicle_images: true };
+          ed.setConfig(config);
+          ed.hass = window.__hass;
+          document.body.appendChild(ed);
+          await new Promise(r => setTimeout(r, 500));
+        }""", [config, back])
+
+    last = lambda: page.evaluate("window.__cfg.length ? window.__cfg[window.__cfg.length - 1] : {}")
+    fld  = lambda sel: page.locator(f"evcc-card-editor {sel}")
+    at   = lambda sel: page.evaluate("""s => !!document.querySelector('evcc-card-editor').shadowRoot.activeElement?.matches(s)""", sel)
+    now  = lambda: page.evaluate("""() => document.querySelector('evcc-card-editor').shadowRoot.activeElement?.outerHTML.slice(0, 160) ?? "nothing" """)
+    base = {"mode": "vehicle", "vehicle": "ex30", "vehicle_image": "/local/a.png"}
+    REMOVE = lambda n: f'[data-vehicle-func-remove][data-entity="button.volvo_ex30_{n}"]'
+
+    for back in ("sync", "later", "none"):
+        for sel, value in (("select[data-vehicle-device]", "none"), ('select[data-vehicle-role][data-role="soc"]', "none"),
+                           ("select[data-vehicle-func-add]", "button.volvo_ex30_klimatisierung_starten")):
+            mount(base, back)
+            fld(sel).focus(); fld(sel).select_option(value); page.wait_for_timeout(50)
+            t.check(last() and at(sel), f"{back}: {sel} keeps the focus", now())
+        for sel in ('[data-vehicle-role-none][data-role="soc"]', "[data-vehicle-map]"):
+            mount(base, back)
+            fld(sel).focus(); page.keyboard.press("Enter"); page.wait_for_timeout(50)
+            t.check(at(sel), f"{back}: {sel} keeps the focus", now())
+
+        mount(base, back)
+        fld(REMOVE("blinken")).focus()
+        for gone, then in (("blinken", REMOVE("hupen")), ("hupen", REMOVE("hupen_blinken")), ("hupen_blinken", "[data-vehicle-func-add]")):
+            page.keyboard.press("Enter"); page.wait_for_timeout(50)
+            t.check(at(then), f"{back}: {gone} removed, the focus goes on to {then}", now())
+        mount(base, back)
+        fld(REMOVE("hupen_blinken")).focus(); page.keyboard.press("Enter"); page.wait_for_timeout(50)
+        t.check(at(REMOVE("hupen")), f"{back}: the end of the list removed, the focus goes to the one before", now())
+
+        IMAGE, CLEAR = 'input[data-vehicle-image="vehicle_image"]', '[data-vehicle-image-clear="vehicle_image"]'
+        mount(base, back)
+        fld(CLEAR).focus(); page.keyboard.press("Enter"); page.wait_for_timeout(50)
+        t.check("vehicle_image" not in last() and at(IMAGE), f"{back}: a removed picture hands the focus to its field", now())
+        mount(base, back)
+        fld(CLEAR).click(); page.wait_for_timeout(50)
+        t.check("vehicle_image" not in last() and not at(IMAGE), f"{back}: removed with the pointer it does not, no keyboard comes up", now())
+
+        # Tab: the change comes while the focus is moving.
+        mount(base, back)
+        fld(IMAGE).focus(); fld(IMAGE).fill("/local/b.png"); page.keyboard.press("Tab"); page.wait_for_timeout(50)
+        t.check(last().get("vehicle_image") == "/local/b.png" and at(CLEAR), f"{back}: Tab out of a changed path arrives at the next control", now())
+        mount(base, back)
+        fld(IMAGE).focus(); fld(IMAGE).fill("/local/b.png"); page.keyboard.press("Shift+Tab"); page.wait_for_timeout(50)
+        t.check(last().get("vehicle_image") == "/local/b.png" and at("summary"), f"{back}: and Shift+Tab at the one before", now())
+
+    # A path that fills an empty picture: the title of the panel follows.
+    mount({"mode": "vehicle", "vehicle": "ex30"}, "sync")
+    fld('input[data-vehicle-image="vehicle_image"]').fill("/local/b.png"); page.keyboard.press("Tab"); page.wait_for_timeout(50)
+    title = fld('details[data-panel="vehicle_images"] > summary').inner_text()
+    t.check(re.search(r"\(1 \w+\)$", title), "the render that waited still comes", title)
+
+    # A render nobody asked for takes nothing from elsewhere.
+    mount(base, "none")
+    page.evaluate("""() => { const i = document.createElement("input"); i.id = "outside"; document.body.appendChild(i); i.focus();
+                             document.querySelector("evcc-card-editor")._render(); }""")
+    t.check(page.evaluate("document.activeElement.id") == "outside", "a focus outside the editor stays there", "")
+    fld('ha-form [data-name="title"]').focus()
+    page.evaluate("document.querySelector('evcc-card-editor')._render()")
+    t.check(at("ha-form") or at('[data-name="title"]'), "a focus in HA's form stays there", now())
+
+    # HA's pickers are built anew as well and get it back through focus().
+    page.evaluate("""() => customElements.define("ha-selector", class extends HTMLElement {
+      connectedCallback() { this.tabIndex = 0; } })""")
+    mount(base, "sync")
+    for slot, value in (('[data-vehicle-role-pick][data-role="odometer"]', "sensor.volvo_ex30_reichweite_bis_wartung"),
+                        ("[data-vehicle-func-pick]", "button.volvo_ex30_klimatisierung_starten")):
+        fld(f"{slot} > ha-selector").focus()
+        fld(f"{slot} > ha-selector").evaluate("(p, value) => p.dispatchEvent(new CustomEvent('value-changed', { detail: { value } }))", value)
+        t.check(at(f"{slot} > ha-selector"), f"the picker in {slot} keeps the focus", now())
+    done(page)
+
+    # HA's entity picker ignores focus(), and its button comes a moment later.
+    page = new_page(browser, 480, 2400)
+    open_card(page, port, config={"mode": "vehicle", "vehicle": "ex30"})
+    page.evaluate("""() => { customElements.define("x-picker", class extends HTMLElement {
+        connectedCallback() { setTimeout(() => { this.attachShadow({ mode: "open" }).innerHTML = "<div><button>pick</button></div>"; }, 120); } });
+      customElements.define("ha-selector", class extends HTMLElement {
+        connectedCallback() { if (!this.shadowRoot) this.attachShadow({ mode: "open" }).innerHTML = "<x-picker></x-picker>"; }
+        focus() {} }); }""")
+    SLOT = '[data-vehicle-role-pick][data-role="odometer"] > ha-selector'
+    pick = lambda: page.evaluate("""(sel) => { const p = document.querySelector("evcc-card-editor").shadowRoot.querySelector(sel);
+      p.shadowRoot.firstChild.shadowRoot.querySelector("button").focus();
+      p.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.volvo_ex30_reichweite_bis_wartung" } })); }""", SLOT)
+    mount(base, "sync"); pick(); page.wait_for_timeout(400)
+    t.check(at(SLOT), "a picker that ignores focus(): its button gets it", now())
+    mount(base, "sync"); pick(); page.evaluate("document.querySelector('evcc-card-editor')._render()"); page.wait_for_timeout(400)
+    t.check(at(SLOT), "also with another render before the button is there", now())
+    mount(base, "sync"); pick(); fld("[data-vehicle-map]").focus(); page.wait_for_timeout(400)
+    t.check(at("[data-vehicle-map]"), "a focus that went on meanwhile is left alone", now())
+    mount(base, "sync"); pick(); page.evaluate("document.querySelector('evcc-card-editor').remove()"); page.wait_for_timeout(400)
+    t.check(page.evaluate("document.activeElement === document.body"), "an editor closed meanwhile asks for nothing", "")
+    done(page)
+
+
 def editor_instances(browser, port, t):
     """With two ha-evcc entries the editor offers the instance; with one it does not."""
     t.group("editor - instance selection")
@@ -4785,6 +5779,13 @@ def editor_instances(browser, port, t):
     got = last(page)
     t.check(got.get("prefix") == "evcc_demo_" and "stats_exclude_loadpoints" not in got and got.get("mode") == "stats",
             "an instance switch clears the loadpoints the statistics leave out", json.dumps(got))
+    # So is the vehicle, and with it everything set for it.
+    mount(page, {"mode": "vehicle", "vehicle": "ex30", "vehicle_device": "none", "vehicle_image": "/local/a.png", "vehicle_image_connected": "/local/b.png",
+                 "vehicle_image_charging": "/local/c.png", "vehicle_entities": {"lock": "lock.volvo_ex30_schloss"}, "vehicle_actions": True, "title": "Auto"})
+    sel.select_option("evcc_demo_"); page.wait_for_timeout(200)
+    got = last(page)
+    t.check(got == {"mode": "vehicle", "prefix": "evcc_demo_", "vehicle_actions": True, "title": "Auto"},
+            "an instance switch clears the vehicle and what was set for it", json.dumps(got))
     done(page)
 
 
@@ -4921,6 +5922,23 @@ def keyboard(browser, port, t):
     before = shown()
     page.locator(in_card(".sankey-wrap")).focus(); page.keyboard.press(" "); page.wait_for_timeout(200)
     t.check(before is not None and shown() != before, "flow: Space on the focused graphic folds the table", f"{before} -> {shown()}")
+    done(page)
+
+    # An element that stays while the entity behind it goes: no button, no
+    # tab stop, no event without an entity, and all of it back with the entity.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="site")
+    got = page.evaluate("""async () => { const c = window.__card, host = c.shadowRoot.querySelector(".card-content"), out = [];
+      const now = c._renderNow; let row = true;
+      c.addEventListener("hass-more-info", e => out.push(e.detail.entityId ?? "no entity"));
+      const styles = c._styleTag; c._styleTag = function () { return styles.call(this) + `<p class="probe"${row ? ' data-more-info="sensor.evcc_pv_power"' : ""}>x</p>`; };
+      const el = () => c.shadowRoot.querySelector("p.probe"), seen = () => [el().getAttribute("role"), el().getAttribute("tabindex")].join();
+      c._render(); const first = el(); out.push(seen()); el().click();
+      row = false; c._render(); out.push(seen()); el().click();
+      row = true;  c._render(); out.push(seen()); el().click();
+      out.push(first === el()); return out; }""")
+    t.check(got == ["button,0", "sensor.evcc_pv_power", ",", "button,0", "sensor.evcc_pv_power", True],
+            "an element without its entity is no button any more, and one again with it", json.dumps(got))
     done(page)
 
     t.group("keyboard - language fallback")
@@ -7175,6 +8193,70 @@ def plan_block(browser, port, t):
             f"{before} before, {len(previews(page)) - n} after")
     done(page)
 
+    # Save and delete sit below the preview. The loading note was lower than the
+    # chart, so they moved up and down again around every new preview, and a
+    # click pressed before and released after that move was lost.
+    t.group("plan - the buttons stay put while a preview loads")
+    WATCH = """() => { const r = window.__card.shadowRoot; window.__tops = new Set(); window.__loads = 0;
+      const f = () => { const b = r.querySelector("button.plan-btn.save"); if (b) window.__tops.add(b.getBoundingClientRect().top);
+        if (r.querySelector(".plan-preview-loading")) window.__loads++; window.__watch = requestAnimationFrame(f); };
+      cancelAnimationFrame(window.__watch); f(); }"""
+    seen = lambda page: page.evaluate("({ tops: [...window.__tops], loads: window.__loads })")
+    still = lambda s: len(s["tops"]) == 1 and s["loads"] > 0
+    def change_time(page):
+        page.locator(in_card("input.plan-time-input")).fill("2026-09-19T09:30")
+        page.locator(in_card("input.plan-time-input")).dispatch_event("change")
+    def change_target(page):
+        page.locator(in_card("input.plan-soc-range")).focus(); page.keyboard.press("ArrowLeft")
+    for width, extra in ((400, {}), (280, {}), (400, {"size": "large"})):
+        page = new_page(browser, 700, 1800)
+        open_card(page, port, config={"mode": "plan", "loadpoint": "openwb", **extra}, width=width, set={**PLAN, "binary_sensor.evcc_openwb_plan_active": "on"})
+        settle(page); page.wait_for_timeout(700)
+        for what, act in (("a save", lambda p: p.locator(in_card("button.plan-btn.save")).click()), ("another time", change_time),
+                          ("another target", change_target), ("a delete", lambda p: p.locator(in_card("button.plan-btn.delete")).click())):
+            page.evaluate(WATCH); act(page)
+            page.wait_for_function("window.__loads > 0 && !!window.__card.shadowRoot.querySelector('.plan-preview > svg rect')")
+            page.wait_for_timeout(700)
+            got = seen(page)
+            t.check(still(got) and page.locator(in_card(".plan-preview svg rect")).count() > 0, f"{width} px {extra or ''}: the buttons do not move through {what}", json.dumps(got))
+        # A preview without a chart keeps its own height, and so does the first
+        # one, which has nothing before it to go by.
+        heights = page.evaluate("""() => { const c = window.__card, r = c.shadowRoot, h = () => r.querySelector(".plan-preview").offsetHeight;
+          const read = c._wsPlanPreviewCached, draw = () => { c._lastRenderKey = null; c._render(); return h(); };
+          const out = { chart: h() };
+          c._planPreviewShown = {}; c._wsPlanPreviewCached = () => null; out.first = draw();
+          c._wsPlanPreviewCached = () => ({ error: "x" }); out.error = draw();
+          c._wsPlanPreviewCached = () => null; out.errorLoading = draw();
+          c._wsPlanPreviewCached = read; draw(); return out; }""")
+        t.check(heights["first"] == heights["chart"] or width < 400 and abs(heights["first"] - heights["chart"]) <= 16,
+                f"{width} px {extra or ''}: the first loading note takes the space of a chart", json.dumps(heights))
+        t.check(heights["error"] == heights["errorLoading"] < heights["chart"], f"{width} px {extra or ''}: after a short note it stays that short", json.dumps(heights))
+        done(page)
+    page = new_page(browser, 480, 1800)
+    open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set={**PLAN, "binary_sensor.evcc_openwb_plan_active": "on"})
+    settle(page); page.wait_for_timeout(700)
+    # The answer is held back until the button is pressed, so the chart returns
+    # between press and release however fast the machine is.
+    page.evaluate("""() => { const c = window.__card, read = c._wsPlanPreviewCached; window.__hold = true;
+      c._wsPlanPreviewCached = function (...a) { return window.__hold ? null : read.apply(this, a); };
+      window.__draw = () => { c._lastRenderKey = null; c._render(); }; }""")
+    page.locator(in_card("button.plan-btn.save")).click()
+    page.wait_for_function("!!window.__card.shadowRoot.querySelector('.plan-preview-loading')")
+    note = page.evaluate("""() => { const r = window.__card.shadowRoot, s = r.querySelector(".plan-preview-space");
+      return { loading: !!r.querySelector(".plan-preview-loading"), hidden: s && getComputedStyle(s).visibility, aria: s?.getAttribute("aria-hidden"),
+               text: r.querySelector(".plan-preview").innerText.trim() }; }""")
+    t.check(note["loading"] and note["hidden"] == "hidden" and note["aria"] == "true" and note["text"] == json.loads((ROOT / "dist/locales/de.json").read_text())["planPreviewLoading"],
+            "while it loads only the note shows, the preview before is neither seen nor read out", json.dumps(note))
+    box = page.locator(in_card("button.plan-btn.delete")).bounding_box()
+    page.mouse.move(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+    page.mouse.down(); held = page.locator(in_card(".plan-preview-loading")).count()
+    page.evaluate("window.__hold = false; window.__draw()")
+    page.wait_for_function("!!window.__card.shadowRoot.querySelector('.plan-preview > svg rect')")
+    page.mouse.up(); page.wait_for_timeout(200)
+    calls = [c["service"] for c in svc(page)]
+    t.check(held == 1 and calls[-1].startswith("del_"), "a click on delete held while the chart comes back still deletes", f"{held} {calls}")
+    done(page)
+
     t.group("plan - a reset drops the previews of its loadpoint only")
     page = new_page(browser, 480, 1600)
     open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
@@ -7240,7 +8322,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "price_labels": price_labels, "pressed": pressed_state, "a11y": a11y, "priority_keys": priority_keys, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
@@ -7248,7 +8330,7 @@ GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "sta
 # The groups that take longest go to the workers first, so the run is not left
 # waiting for one of them at the end. Measured on the full run; a group missing
 # here simply queues after these.
-SLOW_FIRST = ["locales", "stats_period", "hints", "render", "interaction", "contracts", "discovery", "disabled", "tariff"]
+SLOW_FIRST = ["battery", "contracts", "priority", "editor", "plan", "interaction", "hints", "vehicle", "render", "disabled"]
 
 _worker = {}
 

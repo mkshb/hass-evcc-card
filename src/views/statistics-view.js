@@ -1,5 +1,5 @@
 import { unitStr } from "../utils/state.js";
-import { evccDate, fmtPrice, priceCurrency } from "../utils/format.js";
+import { evccDate, fmtPrice, priceCurrency, fmtHours } from "../utils/format.js";
 import { normalizeStatsPeriod, HA_EVCC_MIN_VERSION } from "../core/constants.js";
 import { escHtml } from "../utils/html.js";
 
@@ -26,7 +26,7 @@ export const statisticsView = {
 
   // The locale of the chart labels: the configured language, else the one from
   // HA, else English, the reference locale, like every other text of the card.
-  _statsLang() { return (this._config?.language || this._hass?.language || "en").split("-")[0]; },
+  _statsLang() { return this._lang().split("-")[0]; },
 
   // Earliest/latest session date — bounds the month/year stepper.
   _sessionRange(sessions) {
@@ -296,7 +296,7 @@ export const statisticsView = {
   // listener reads; a single option needs no switch and renders nothing.
   _renderStatsTabs(attr, cur, defs) {
     if (defs.length < 2) return "";
-    const btns = defs.map(d => `<button class="stats-period-tab${d.key === cur ? " active" : ""}" data-${attr}="${d.key}">${this._t(d.tKey)}</button>`).join("");
+    const btns = defs.map(d => `<button class="stats-period-tab${d.key === cur ? " active" : ""}" aria-pressed="${d.key === cur}" data-${attr}="${d.key}">${this._t(d.tKey)}</button>`).join("");
     return `<div class="stats-period-tabs stats-period-tabs--small">${btns}</div>`;
   },
 
@@ -310,7 +310,7 @@ export const statisticsView = {
       { key: "total", tKey: "statsPeriodTotal" },
     ];
     const btns = defs.map(d =>
-      `<button class="stats-period-tab${d.key === cur ? " active" : ""}" data-scope="${d.key}">${this._t(d.tKey)}</button>`
+      `<button class="stats-period-tab${d.key === cur ? " active" : ""}" aria-pressed="${d.key === cur}" data-scope="${d.key}">${this._t(d.tKey)}</button>`
     ).join("");
     return `<div class="stats-scope">${btns}</div>`;
   },
@@ -358,11 +358,14 @@ export const statisticsView = {
     const W = 400, H = 120, ML = 26, MR = 4, MT = 12, MB = 18, CW = W - ML - MR, CH = H - MT - MB;
     const n = buckets.length || 1;
     const slot = CW / n, gap = Math.min(4, slot * 0.25), bw = slot - gap;
-    const maxVal = Math.max(...buckets.map(b => b.total || 0), 0.1);
-    const rawStep = maxVal / 3, stepBase = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 0.001)))), stepF = rawStep / stepBase;
+    // Below zero only where a bar is: costs at negative prices.
+    const minVal = Math.min(...buckets.map(b => b.total || 0), 0);
+    const maxVal = Math.max(...buckets.map(b => b.total || 0), minVal < 0 ? 0 : 0.1);
+    const rawStep = (maxVal - minVal) / 3, stepBase = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 0.001)))), stepF = rawStep / stepBase;
     const tickStep = (stepF <= 1 ? 1 : stepF <= 2 ? 2 : stepF <= 5 ? 5 : 10) * stepBase;
     const numTicks = Math.ceil(maxVal / tickStep), niceMax = tickStep * numTicks;
-    const y = v => MT + CH - v / niceMax * CH;
+    const numBelow = Math.ceil(-minVal / tickStep) || 0, niceMin = -tickStep * numBelow;
+    const y = v => MT + CH - (v - niceMin) / (niceMax - niceMin) * CH;
     const txt = (x, yy, anchor, s) => `<text x="${x}" y="${yy}" text-anchor="${anchor}" font-size="7" fill="var(--secondary-text-color,#888)">${s}</text>`;
     // A step below 1 (0.5, 0.2, 0.05 ...) needs as many decimals as it has,
     // or its lines would read the same; in the decimal mark of the language.
@@ -370,7 +373,7 @@ export const statisticsView = {
     const tickLabel = val => decimals === 0 ? Math.round(val)
       : val.toLocaleString(this._statsLang(), { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
     let grid = "";
-    for (let i = 0; i <= numTicks; i++) {
+    for (let i = -numBelow || 0; i <= numTicks; i++) {
       const val = i * tickStep;
       grid += `<line x1="${ML}" x2="${W - MR}" y1="${y(val)}" y2="${y(val)}" stroke="var(--divider-color,#444)" stroke-width="0.5"/>`
             + txt(ML - 4, y(val) + 3, "end", tickLabel(val));
@@ -380,7 +383,9 @@ export const statisticsView = {
       const x0 = ML + i * slot + gap / 2, cx = x0 + bw / 2;
       let acc = 0, bottom = y(0), segs = "";
       for (const s of series) {
-        const val = b.seg[s.key] || 0; if (val <= 0) continue;
+        const val = b.seg[s.key] || 0;
+        if (val < 0) segs += `<rect x="${x0.toFixed(1)}" y="${y(0).toFixed(1)}" width="${bw.toFixed(1)}" height="${(y(val) - y(0)).toFixed(1)}" fill="${s.color}"/>`;
+        if (val <= 0) continue;
         acc += val;
         const top = y(acc);
         segs += `<rect x="${x0.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${(bottom - top).toFixed(1)}" fill="${s.color}"/>`;
@@ -497,8 +502,8 @@ export const statisticsView = {
     const item = (label, text) => `<div class="session-item"><span class="si-label">${label}</span><span class="si-value">${text}</span></div>`;
     const totals = [
       item(this._t("statsSessions"), k.count),
-      k.seconds != null ? item(this._t("vehicleChargeDuration"), `${Math.round(k.seconds / 3600)} h`) : "",
-      k.avgPrice != null ? item(this._t("statsAvgPrice"), escHtml(fmtPrice(k.avgPrice, cur, this._hass?.language, { unit: "short" }))) : "",
+      k.seconds != null ? item(this._t("vehicleChargeDuration"), fmtHours(k.seconds)) : "",
+      k.avgPrice != null ? item(this._t("statsAvgPrice"), escHtml(fmtPrice(k.avgPrice, cur, this._lang(), { unit: "short" }))) : "",
       k.avgCo2 != null ? item(this._t("statsAvgCo2"), `${k.avgCo2 >= 10 ? Math.round(k.avgCo2) : k.avgCo2.toFixed(1)} g/kWh`) : "",
     ].filter(Boolean);
     // Four do not fit in one row; two rows of two rather than one left alone.
@@ -557,7 +562,7 @@ export const statisticsView = {
     if (!this._statsHeatingOn() || !this._statsChargingOn()) return "";
     const cur = this._statsKindCur();
     const btns = [{ key: "charging", tKey: "statsKindCharging" }, { key: "heating", tKey: "statsKindHeating" }]
-      .map(d => `<button class="stats-period-tab${d.key === cur ? " active" : ""}" data-stats-kind="${d.key}">${this._t(d.tKey)}</button>`).join("");
+      .map(d => `<button class="stats-period-tab${d.key === cur ? " active" : ""}" aria-pressed="${d.key === cur}" data-stats-kind="${d.key}">${this._t(d.tKey)}</button>`).join("");
     return `<div class="stats-scope stats-kind">${btns}</div>`;
   },
 
@@ -641,8 +646,15 @@ export const statisticsView = {
         ${this._renderStatsStepper(range, scope)}
       </div>
       ${this._renderStatsTabsRow()}`;
-    if (!series) {
-      const note = res?.error
+    // ha-evcc answers a request that failed in evcc with an empty list. So no
+    // series at all is no answer, unless another one has them and shows none
+    // for this period.
+    const empty  = r => Array.isArray(r?.data?.series) && !r.data.series.length;
+    const all    = this._statsHeatHistory(null);
+    const inMonths = (months ?? []).some(s => s.slots.some(x => x.kwh > 0 && this._sessionInScope(new Date(x.y, x.m, x.d), scope)));
+    const failed = empty(res) && (empty(all) || inMonths);
+    if (!series || failed) {
+      const note = res?.error || failed
         ? `<div class="stats-note">${escHtml(this._t("statsUnavailable"))}</div>`
         : `<div class="stats-chart-loading">…</div>`;
       return `<div class="stats">${head}${note}</div>`;
@@ -722,7 +734,7 @@ export const statisticsView = {
     const items = [
       `<span class="sf-item"><span class="sf-val">${Math.round(k.kwh)} kWh</span><span class="sf-lbl">${this._t("statsCharged")}</span></span>`,
       k.hasSolar ? `<span class="sf-item"><span class="sf-val" style="color:var(--evcc-green)">${Math.round(k.solarPct)} %</span><span class="sf-lbl">${this._t("statsSolarShare")}</span></span>` : "",
-      k.avgPrice != null ? `<span class="sf-item"><span class="sf-val">${escHtml(fmtPrice(k.avgPrice, cur, this._hass?.language, { unit: "short" }))}</span><span class="sf-lbl">${this._t("statsAvgPrice")}</span></span>` : "",
+      k.avgPrice != null ? `<span class="sf-item"><span class="sf-val">${escHtml(fmtPrice(k.avgPrice, cur, this._lang(), { unit: "short" }))}</span><span class="sf-lbl">${this._t("statsAvgPrice")}</span></span>` : "",
     ].filter(Boolean);
     if (k.kwh <= 0) return "";
     return `<div class="stats-footer"><div class="sf-period">${periodLabel}</div><div class="sf-items">${items.join('<span class="sf-sep"></span>')}</div></div>`;
@@ -835,7 +847,7 @@ export const statisticsView = {
         if (bar.dataset.idx == null || !this._statsChartData) { tooltip.hidden = true; return; }
         const { buckets, series, metric, currency } = this._statsChartData;
         const b = buckets[+bar.dataset.idx];
-        if (!b || !(b.total > 0)) { tooltip.hidden = true; return; }
+        if (!b || !b.total) { tooltip.hidden = true; return; }
         const mf = this._metricFmt(metric, currency);
         const row = (s, v) => `<div class="ectt-row">${dot(s.color)}<span class="ectt-name">${escHtml(s.label)}</span><span class="ectt-val">${mf.fmt(v)} ${mf.unit}</span></div>`;
         // A single series is the total already: one row, no summary line.
@@ -846,12 +858,14 @@ export const statisticsView = {
         positionTooltip(bar);
         tooltip.dataset.activeBar = barKey(bar);
       };
-      chartWrap.addEventListener("mouseover", (e) => {
-        const bar = e.target.closest(".evcc-bar");
+      // Only a mouse hovers. A tap reports a mouseover as well, right before its
+      // click, which would then find the tooltip open and close it.
+      chartWrap.addEventListener("pointerover", (e) => {
+        const bar = e.pointerType !== "touch" && e.target.closest(".evcc-bar");
         if (bar) showTooltip(bar);
       });
-      chartWrap.addEventListener("mouseout", (e) => {
-        if (e.target.closest(".evcc-bar")) tooltip.hidden = true;
+      chartWrap.addEventListener("pointerout", (e) => {
+        if (e.pointerType !== "touch" && e.target.closest(".evcc-bar")) tooltip.hidden = true;
       });
       chartWrap.addEventListener("click", (e) => {
         const bar = e.target.closest(".evcc-bar");

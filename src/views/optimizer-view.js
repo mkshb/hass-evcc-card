@@ -94,7 +94,7 @@ export const optimizerView = {
     // disabled"). A plan from before stays in ha-evcc, evcc hides it too.
     // Only "off" says so: unavailable or unknown (evcc not reached) is no
     // answer, the plan held and the loading and error notes cover that.
-    if (isLive(this._hass, site.optimizer) && stateVal(this._hass, site.optimizer) === "off") {
+    if (this._optSwitchedOff(site)) {
       return note(this._t("optDisabled"), this._battSwitchRow(this._t("optSwitch"),
         `data-entity="${site.optimizer}" data-domain="switch"`, false, site.optimizer));
     }
@@ -180,13 +180,17 @@ export const optimizerView = {
     return this._disabledWarnButton(() => this._siteNeededDisabled(site, true).filter(n => n.optimizer));
   },
 
+  _optSwitchedOff(site) {
+    return isLive(this._hass, site?.optimizer) && stateVal(this._hass, site.optimizer) === "off";
+  },
+
   // The card asks for the plan again while it is shown, as the plan changes
   // without any entity the card reads changing with it.
   _optScheduleRefresh() {
     if (this._optRefreshTimer) return;
     this._optRefreshTimer = setTimeout(() => {
       this._optRefreshTimer = null;
-      if (this.isConnected && this._config.mode === "optimizer") this._render();
+      if (this._config.mode === "optimizer") this._render();
     }, REFRESH);
   },
 
@@ -345,7 +349,7 @@ export const optimizerView = {
     const diff = Math.round((day - today.getTime()) / (24 * HOUR));
     if (diff === 0) return this._t("optToday");
     if (diff === 1) return this._t("optTomorrow");
-    return new Date(day).toLocaleDateString(this._hass?.language || "en", { weekday: "long" });
+    return new Date(day).toLocaleDateString(this._lang(), { weekday: "long" });
   },
 
   _renderOptStepper(pages, pi) {
@@ -367,10 +371,14 @@ export const optimizerView = {
     return now >= page.a && now <= page.b ? now : page.a;
   },
 
+  // What is kept of a picked slot: its time, or nothing for the running one,
+  // as the selection then follows now (_optSelected).
+  _optPick(m, k) { return k === this._optNow(m) ? null : m.ts[k]; },
+
   // ── Header and summary ─────────────────────────────────────────────────
 
   _optClock(t) {
-    return new Date(t).toLocaleTimeString(this._hass?.language || "en", { hour: "2-digit", minute: "2-digit" });
+    return new Date(t).toLocaleTimeString(this._lang(), { hour: "2-digit", minute: "2-digit" });
   },
 
   _optCurrency() {
@@ -378,7 +386,7 @@ export const optimizerView = {
   },
 
   _renderOptMeta(m) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const cur  = this._optCurrency();
     const items = [];
     if (m.updated) items.push(this._t("optPlanFrom", { time: `<b>${this._optClock(m.updated)}</b>` }));
@@ -497,7 +505,7 @@ export const optimizerView = {
   // lane; a pointer or the arrow keys pick a slot across all lanes.
   _renderOptChart(m, page, sel) {
     const lanes = this._optLanes(m);
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
 
     // The scale and the axis labels of each lane first: the longest label
     // sets the left margin. Price and power span the whole plan, so a series
@@ -557,9 +565,10 @@ export const optimizerView = {
       if (new Date(t).getHours() % step === 0) ticks.push(t);
     }
 
-    const grid = (y, label) =>
+    // `ty`: where the label stands when its line is too close to another one.
+    const grid = (y, label, ty = y) =>
       `<line x1="${ML}" x2="${W - MR}" y1="${f1(y)}" y2="${f1(y)}" stroke="var(--divider-color,#444)" stroke-width="0.5"/>` +
-      `<text x="${ML - 5}" y="${f1(y + AXIS_FONT * 0.35)}" text-anchor="end" font-size="${AXIS_FONT}" fill="var(--secondary-text-color,#888)">${escHtml(label)}</text>`;
+      `<text x="${ML - 5}" y="${f1(ty + AXIS_FONT * 0.35)}" text-anchor="end" font-size="${AXIS_FONT}" fill="var(--secondary-text-color,#888)">${escHtml(label)}</text>`;
     const stripes = (id, color) =>
       `<pattern id="${id}" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">` +
       `<line x1="0" y1="0" x2="0" y2="4" stroke="var(${color})" stroke-width="1.5" opacity="0.35"/></pattern>`;
@@ -584,7 +593,10 @@ export const optimizerView = {
         // From the zero line up, and down for negative prices.
         const { hi, lo } = l;
         const yp = p => y0 + (hi - p) / ((hi - lo) || 1) * l.h;
-        for (const [v, label] of l.axis) s += grid(yp(v), label);
+        // With prices just below or above zero the 0 makes room for theirs.
+        const gap  = AXIS_FONT + 1;
+        const zero = Math.min(Math.max(yp(0), hi > 0 ? yp(hi) + gap : -Infinity), lo < 0 ? yp(lo) - gap : Infinity);
+        for (const [v, label] of l.axis) s += grid(yp(v), label, v === 0 ? zero : yp(v));
         for (const k of slots) {
           const ya = yp(Math.max(0, m.pN[k])), yb = yp(Math.min(0, m.pN[k]));
           if (yb - ya < 0.05) continue;
@@ -708,7 +720,7 @@ export const optimizerView = {
 
   // The values of slot k, under the chart.
   _renderOptDetail(m, k) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const row = (label, val, color) =>
       `<span class="opt-dk">${color ? `<i class="opt-swatch box" style="--sw:var(${color})"></i>` : ""}${escHtml(label)}</span><span class="opt-dv">${escHtml(val)}</span>`;
     const d = new Date(m.ts[k]);
@@ -795,7 +807,7 @@ export const optimizerView = {
     if (!last || k == null) return;
     const { m, page } = last;
     k = Math.max(page.a, Math.min(page.b, k));
-    this._optSel = m.ts[k];
+    this._optSel = this._optPick(m, k);
     last.sel = k;
     const root = this.shadowRoot;
     const t0 = m.ts[page.a], t1 = m.end(page.b), { ML, CW } = last.g;
@@ -875,7 +887,7 @@ export const optimizerView = {
         const k = Number(btn.dataset.optK);
         const page = last.pages.find(p => k >= p.a && k <= p.b);
         if (page) this._optPageDay = page.day;
-        this._optSel = last.m.ts[k];
+        this._optSel = this._optPick(last.m, k);
         this._optView = "chart";
         rememberView(this._getPrefix(), "chart");
         this._render();

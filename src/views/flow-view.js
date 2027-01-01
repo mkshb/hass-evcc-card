@@ -1,15 +1,10 @@
-import { stateVal, attr, unitStr, numVal } from "../utils/state.js";
+import { attr, unitStr, numVal, kwVal } from "../utils/state.js";
 import { escHtml } from "../utils/html.js";
 
 // Flow mode (Sankey). Methods are mixed into EvccCard.prototype.
 export const flowView = {
   _renderFlowBlock(site, loadpoints = {}) {
-    const kw = id => {
-      if (!id) return 0;
-      const raw  = parseFloat(stateVal(this._hass, id)) || 0;
-      const unit = unitStr(this._hass, id);
-      return unit === "kW" ? raw : raw / 1000;
-    };
+    const kw = id => kwVal(this._hass, id) ?? 0;
 
     const nameFromEntity = (entityId) => entityId ? (attr(this._hass, entityId, "title") ?? null) : null;
     const pvSources = this._liveSources(site, "pv", "power", "energy").map(s => ({
@@ -283,7 +278,7 @@ export const flowView = {
       : "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z";
 
     const sankeySvg = `
-      <div class="sankey-wrap" role="button" tabindex="0" style="cursor:pointer" data-action="toggle-site">
+      <div class="sankey-wrap" role="button" tabindex="0" aria-expanded="${!!siteExpanded}" style="cursor:pointer" data-action="toggle-site">
         <svg viewBox="0 0 ${SVG_W} ${SVG_H}" width="100%" preserveAspectRatio="xMidYMid meet"
              style="display:block;overflow:visible;font-family:inherit">
           ${flowPaths.join("")}

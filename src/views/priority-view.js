@@ -74,7 +74,7 @@ export const priorityView = {
         : `${target}${changed ? `<span class="priority-was">(${it.currentValue})</span>` : ""}`;
       return `
         <div class="priority-row${noEnt ? " no-entity" : ""}" data-lp="${escAttr(lp)}">
-          <span class="priority-handle" aria-hidden="true">⋮⋮</span>
+          <span class="priority-handle"${noEnt ? ` aria-hidden="true"` : ` role="button" tabindex="0"${locked ? ` aria-disabled="true"` : ""} aria-label="${escAttr(this._t("priorityMove", { name: it.title, n: idx + 1, total: N }))}"`}>⋮⋮</span>
           <span class="priority-name">${escHtml(it.title)}</span>
           <span class="priority-target${changed ? " changed" : ""}">${targetDisplay}</span>
         </div>`;
@@ -143,6 +143,7 @@ export const priorityView = {
       // element is detached), still leave the drag state cleanly. Nobody
       // dropped the row then, so it goes back like after a pointercancel.
       handle.addEventListener("lostpointercapture", (e) => this._priorityDragEnd(e, true));
+      handle.addEventListener("keydown", (e) => this._priorityKey(e, row));
     });
 
     const applyBtn = this._fresh("[data-priority-apply]", root)[0];
@@ -202,6 +203,25 @@ export const priorityView = {
       startY: e.clientY, slots, idx, baseTop, rowH, minDy, maxDy,
     };
     try { handle.setPointerCapture(e.pointerId); } catch (_) {}
+  },
+
+  // The same by keyboard: the arrow keys move the focused row by one place,
+  // Home and End to either end. The focus goes with the row.
+  _priorityKey(e, row) {
+    const shown = this._priorityShown;
+    const at    = shown?.order.indexOf(row.dataset.lp) ?? -1;
+    if (at < 0) return;
+    const last = shown.order.length - 1;
+    const to   = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: last }[e.key];
+    if (to === undefined) return;
+    e.preventDefault();
+    if (this._priorityDragging || row.closest(".locked") || to < 0 || to > last || to === at) return;
+    const order = [...shown.order];
+    order.splice(to, 0, ...order.splice(at, 1));
+    this._priorityDraft = { signature: shown.signature, order };
+    this._lastRenderKey = null;
+    this._render();
+    [...this.shadowRoot.querySelectorAll(".priority-row")][to]?.querySelector(".priority-handle")?.focus();
   },
 
   _priorityDragMove(e) {
@@ -293,6 +313,7 @@ export const priorityCss = `
         user-select: none;
       }
       .priority-handle:active { cursor: grabbing; }
+      .priority-handle:focus-visible { outline: 2px solid var(--primary-color); outline-offset: -2px; border-radius: 4px; }
       .priority-row.no-entity .priority-handle,
       .priority-list.locked .priority-handle { cursor: not-allowed; }
       .priority-row.priority-dragging {

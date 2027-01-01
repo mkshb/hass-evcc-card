@@ -26,6 +26,9 @@ import { debugView } from "./views/debug-view.js";
 import { listeners } from "./listeners.js";
 import { styles } from "./styles.js";
 
+// How long an open dropdown holds the render back at most.
+const SELECT_HOLD_MS = 30000;
+
 export class EvccCard extends HTMLElement {
 
   constructor() {
@@ -84,12 +87,14 @@ export class EvccCard extends HTMLElement {
     this._lpHeatingMap = {};    // loadpoint slug -> heating device (from capabilities)
     this._wsCache     = {};     // cacheKey -> { ts, data }
     this._wsInflight  = {};     // cacheKey -> Promise (de-dup concurrent fetches)
+    this._planPreviewShown = {}; // loadpoint slug -> markup of the preview shown last, the space the loading note keeps
     this._planPreviewAsked = {}; // loadpoint slug -> preview and end of prices last asked again for (_refreshWaitingPreview)
 
     // The kWh target each loadpoint's plan was last saved with from a card on
     // this page, kept while ha-evcc's plan_energy sensor is off (#207).
     this._planEnergySent = {};
     this._onPlanReset = (e) => {
+      if (e.detail?.entryId && this._entryId && e.detail.entryId !== this._entryId) return;
       const lpName = e.detail?.lpName;
       if (lpName && e.detail && "energy" in e.detail) {
         if (e.detail.energy > 0) this._planEnergySent[lpName] = e.detail.energy;
@@ -125,6 +130,7 @@ export class EvccCard extends HTMLElement {
   // re-order, edit mode). Everything disconnectedCallback tears down has to be
   // rebuilt here, or the re-mounted card is only half alive.
   connectedCallback() {
+    this._detached = false;
     window.addEventListener("evcc-plan-reset", this._onPlanReset);
     if (!this._countdownInterval) {
       this._countdownInterval = setInterval(() => this._tickCountdowns(), 1000);
@@ -132,11 +138,20 @@ export class EvccCard extends HTMLElement {
     // A render that was cancelled on detach is scheduled again from the state
     // we already hold; the setter renders only when something changed.
     if (this._hass) this.hass = this._hass;
+    // A render that came up while the card was off the page: an answer to a
+    // request, a timer, a new configuration. None of it moves a state, so the
+    // setter would not notice.
+    if (this._renderMissed) {
+      this._renderMissed = false;
+      this._render();
+    }
     this._scheduleCapsRetry();
     this._statsScheduleRefresh();
   }
 
   disconnectedCallback() {
+    this._detached = true;
+    if (this._wsRenderTimer || this._pendingRender) this._renderMissed = true;
     window.removeEventListener("evcc-plan-reset", this._onPlanReset);
     if (this._countdownInterval) {
       clearInterval(this._countdownInterval);
@@ -159,6 +174,15 @@ export class EvccCard extends HTMLElement {
     this._pendingRender = false;
     this._inputFocused  = null;
     this._closeSliderEdit();
+    // Nor does it get the pointerup of a drag: the row goes back to its place,
+    // and a slider to the state, as after a cancelled touch (_sliderCancelled).
+    // The target of a plan is the card's own state and stays as it was dragged.
+    if (this._priorityDragging) this._priorityDragEnd(null, true);
+    if (this._isDragging) {
+      this._isDragging = false;
+      for (const el of this.shadowRoot.querySelectorAll("input[type=range]")) delete el.__evccRendered;
+      this._renderMissed = true;
+    }
     // The WebSocket caches stay, like the capabilities and the entry id: a view
     // switch would otherwise show the footer, the forecast and the plan preview
     // as loading and fetch them again. _wsFetch refreshes sessions and forecast
@@ -192,6 +216,8 @@ export class EvccCard extends HTMLElement {
         this._evccInstances = instances;
         this._instancePrefix = probePrefix;
         this._entryId = entryId;
+        const before = this._detectedPrefix;
+        this._detectedPrefix = prefix;
         // Probe the ha-evcc WebSocket data API once the entry_id is known.
         this._loadCapabilities();
         // The config may have changed while the registry call was in flight.
@@ -199,8 +225,7 @@ export class EvccCard extends HTMLElement {
         // Honour an explicitly configured prefix, but still keep the detected one.
         // A disabled entity can change what a view offers (a limit without its
         // clear button, the warning triangle), so those renders start over too.
-        const changed = (!this._config.prefix && prefix !== this._detectedPrefix) || disabled.length > 0 || Object.keys(renamed ?? {}).length > 0;
-        this._detectedPrefix = prefix;
+        const changed = (!this._config.prefix && before !== this._detectedPrefix) || disabled.length > 0 || Object.keys(renamed ?? {}).length > 0;
         if (changed) {
           this._lastRenderKey = null;
           if (this._renderTimer) {
@@ -219,10 +244,12 @@ export class EvccCard extends HTMLElement {
       this._updateLiveValues();
       return;
     }
-    // The vehicle mode finds the device of the vehicle's own integration in
-    // HA's entity and device registries. They can arrive after the states (on
-    // page load) or change while no state moves, so a new registry starts the
-    // render over; the state check below would not see it.
+    // HA's entity registry tells which entities are ha-evcc's and which belong
+    // to a second installation, and the vehicle mode finds the device of the
+    // vehicle's own integration in it and in the device registry. They can
+    // arrive after the states (on page load) or change while no state moves, so
+    // a new registry starts the render over; the state check below would not
+    // see it.
     if (this._registriesMoved(hass)) this._lastRenderKey = null;
     // Home Assistant sets `hass` on every state change anywhere in the system,
     // and the key below walks every evcc entity with its attributes. HA keeps
@@ -252,6 +279,10 @@ export class EvccCard extends HTMLElement {
     this._instancePrefix = wanted;
     const chosen  = (wanted && this._evccInstances.find(i => i.prefix === wanted)) || this._evccInstances[0] || null;
     const entryId = chosen?.entryId ?? null;
+    // The prefix the card falls back to without `prefix` belongs to the entry:
+    // left on the instance shown before, the card would draw that one and send
+    // its plans to the other.
+    if (chosen) this._detectedPrefix = chosen.prefix;
     if (entryId === this._entryId) return;
     this._entryId     = entryId;
     this._caps        = null;
@@ -265,30 +296,33 @@ export class EvccCard extends HTMLElement {
     this._wsCache     = {};
     this._wsInflight  = {};
     this._planPreviewAsked = {};
+    this._planPreviewShown = {};
     this._loadCapabilities();
   }
 
   // The evcc entity ids under the current prefix. Re-filtered only when the
-  // entity count or the prefix changes, not on every value update. Returns true
+  // entity count or the prefix changes or one of them is gone (renamed in HA
+  // while the card did not look), not on every value update. Returns true
   // when the list was rebuilt, so a caller comparing states knows the set moved.
   _refreshEvccIds(hass) {
     const prefix     = this._getPrefix();
     const stateCount = Object.keys(hass.states).length;
-    if (this._evccIds && this._evccIdsCount === stateCount && this._evccIdsPrefix === prefix) return false;
+    if (this._evccIds && this._evccIdsCount === stateCount && this._evccIdsPrefix === prefix
+        && this._evccIds.every(id => id in hass.states)) return false;
     this._evccIdsCount  = stateCount;
     this._evccIdsPrefix = prefix;
     this._evccIds       = Object.keys(hass.states).filter(id => id.split(".")[1]?.startsWith(prefix));
     return true;
   }
 
-  // Whether the entity or device registry is a new object since the last
-  // update, for a card that reads them to render (the vehicle mode). HA keeps
+  // Whether a registry the card reads is a new object since the last update:
+  // the entity registry, in the vehicle mode the device registry too. HA keeps
   // both objects as they are until the registry itself changes.
   _registriesMoved(hass) {
-    const moved = this._seenRegistries !== undefined
-      && (hass.entities !== this._seenRegistries.entities || hass.devices !== this._seenRegistries.devices);
+    const seen = this._seenRegistries;
     this._seenRegistries = { entities: hass.entities, devices: hass.devices };
-    return moved && this._config.mode === "vehicle";
+    return seen !== undefined && (hass.entities !== seen.entities
+      || (this._config.mode === "vehicle" && hass.devices !== seen.devices));
   }
 
   // True when a hass update can change what the card shows: an entity the last
@@ -455,10 +489,21 @@ export class EvccCard extends HTMLElement {
     if (wrap) {
       wrap.title = !wasExpanded ? this._t("siteCollapse") : this._t("siteExpand");
     }
+    root?.querySelector('[data-action="toggle-site"]')?.setAttribute("aria-expanded", String(!wasExpanded));
     const chevronPath = root?.querySelector(".sankey-center-chevron path");
     if (chevronPath) chevronPath.setAttribute("d", !wasExpanded
       ? "M7.41,15.41L12,10.83L16.59,15.41L18,14L12,8L6,14L7.41,15.41Z"
       : "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z");
+  }
+
+  // The language numbers, dates and times are written in: the configured one,
+  // as for the texts, else the one of Home Assistant. One that is no language
+  // tag would throw in every format call.
+  _lang() {
+    for (const lang of [this._config?.language, this._hass?.language]) {
+      try { if (lang) return Intl.getCanonicalLocales(String(lang).replace(/_/g, "-"))[0]; } catch (e) { /* the next one */ }
+    }
+    return "en";
   }
 
   _t(key, replacements = {}) {
@@ -488,11 +533,19 @@ export class EvccCard extends HTMLElement {
   }
 
   // The focus guard for selects and date inputs, set by the shared listener in
-  // listeners.js; lifted on change (the choice is made) and on blur.
-  _holdInput(el)    { this._inputFocused = el; }
+  // listeners.js; lifted on change (the choice is made) and on blur. A select
+  // closed with the option it had reports nothing and keeps the focus, so its
+  // guard runs out as well, or the card would stand still until a click
+  // elsewhere. Opening it again sets it anew.
+  _holdInput(el) {
+    this._inputFocused = el;
+    clearTimeout(this._holdTimer);
+    if (el.localName === "select") this._holdTimer = setTimeout(() => this._releaseInput(el), this._selectHoldMs ?? SELECT_HOLD_MS);
+  }
   _releaseInput(el) {
     if (this._inputFocused !== el && this._inputFocused?.isConnected) return;
     this._inputFocused = null;
+    clearTimeout(this._holdTimer);
     // The deferred render runs as a task, after every listener of the event
     // that lifted the guard: the view's own change handler still has to read
     // the value the user picked, and a render in between would have put the
@@ -508,6 +561,9 @@ export class EvccCard extends HTMLElement {
 
   _render() {
     if (!this._hass) return;
+    // Off the page nobody sees it, and connectedCallback catches up. A card not
+    // yet put on a page does render, HA hands it its hass before.
+    if (this._detached) { this._renderMissed = true; return; }
     // Whoever asks for the render, the hass setter, a WebSocket result, a plan
     // reset or a tab: nothing replaces the DOM under the user's hands. The
     // interaction that holds it renders when it ends (pointerup, panel close,
@@ -565,8 +621,10 @@ export class EvccCard extends HTMLElement {
     // Cache discoverEntities() — only re-run when the set of entity IDs changes (not on value updates)
     const idsForKey = Object.keys(this._hass.states).filter(id => id.split(".")[1]?.startsWith(prefix));
     const evccIdKey = prefix + "|" + idsForKey.sort().join(",");
-    if (evccIdKey !== this._cachedEntityIdKey) {
+    // and the registry it checks them against, which can come after the states.
+    if (evccIdKey !== this._cachedEntityIdKey || this._cachedRegistry !== this._hass.entities) {
       this._cachedEntityIdKey = evccIdKey;
+      this._cachedRegistry    = this._hass.entities;
       this._cachedEntities    = discoverEntities(this._hass, prefix);
     }
     const { loadpoints, site, meters } = this._cachedEntities;

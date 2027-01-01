@@ -1,4 +1,4 @@
-import { discoverEntities, discoverVehicles } from "../core/entity-discovery.js";
+import { discoverVehicles } from "../core/entity-discovery.js";
 import { repeatPlanFilter, HA_EVCC_MIN_VERSION } from "../core/constants.js";
 import { stateVal, isOn, unitStr } from "../utils/state.js";
 import { evccDate, fmtDuration, fmtNum, fmtPrice, priceScale, wallTimeIn } from "../utils/format.js";
@@ -169,7 +169,7 @@ export const planningView = {
     const vehicleSelectHtml = choices ? `
       <div class="plan-row">
         <label>${this._t("vehicle")}</label>
-        <select class="plan-vehicle-select" data-lp="${escAttr(lpName)}" data-entity="${vehicleEntityId ?? ""}">
+        <select class="plan-vehicle-select" aria-label="${escAttr(this._t("vehicle"))}" data-lp="${escAttr(lpName)}" data-entity="${vehicleEntityId ?? ""}">
           ${choices.options.map(o => `
             <option value="${escAttr(o.id)}" ${o.id === choices.current ? "selected" : ""}>${escHtml(o.name)}</option>
           `).join("")}
@@ -179,7 +179,7 @@ export const planningView = {
     const fmtDt = (iso) => {
       if (!iso || iso === "unknown" || iso === "unavailable") return null;
       try {
-        return new Date(iso).toLocaleString(this._config.language || this._hass?.language || "en", {
+        return new Date(iso).toLocaleString(this._lang(), {
           weekday: "short", day: "2-digit", month: "2-digit",
           hour: "2-digit", minute: "2-digit"
         });
@@ -195,7 +195,7 @@ export const planningView = {
     const contHtml     = contState ? `
       <div class="plan-row">
         <label>${this._t("planStrategyContinuous")}</label>
-        <button class="toggle ${contOn ? "on" : ""}"
+        <button class="toggle ${contOn ? "on" : ""}" aria-pressed="${contOn}" aria-label="${escAttr(this._t("planStrategyContinuous"))}"
                 data-entity="${contEntityId}"
                 data-domain="switch"
                 data-on="${contOn}"
@@ -218,7 +218,7 @@ export const planningView = {
     const preHtml = (preState && preOptions.length) ? `
       <div class="plan-row">
         <label>${this._t("planStrategyPrecondition")}</label>
-        <select class="plan-precondition-select" data-entity="${preEntityId}" data-lp="${escAttr(lpName)}"${lock}>
+        <select class="plan-precondition-select" aria-label="${escAttr(this._t("planStrategyPrecondition"))}" data-entity="${preEntityId}" data-lp="${escAttr(lpName)}"${lock}>
           ${preOptions.map(opt => `
             <option value="${escAttr(opt)}" ${opt === preCurrent ? "selected" : ""}>${fmtPre(opt)}</option>
           `).join("")}
@@ -250,19 +250,19 @@ export const planningView = {
           ${vehicleSelectHtml}
           <div class="plan-row">
             <label>${this._t("finishBy")}</label>
-            <input type="datetime-local" class="plan-time-input"
+            <input type="datetime-local" class="plan-time-input" aria-label="${escAttr(this._t("finishBy"))}"
                    value="${defaultDt}" data-lp="${escAttr(lpName)}"${lock} />
           </div>
           <div class="plan-row">
             <label>${this._t(kind === "energy" ? "planTargetEnergy" : "targetSoc")}</label>
             <div class="plan-soc-control">
               ${kind === "energy" ? `
-              <input type="range" class="plan-soc-range" data-kind="energy"
+              <input type="range" class="plan-soc-range" data-kind="energy" aria-label="${escAttr(this._t("planTargetEnergy"))}" aria-valuetext="${planState.energy} kWh"
                      min="1" max="${maxEnergy}" step="1" value="${planState.energy}"
                      data-lp="${escAttr(lpName)}"${lock} />
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
                       title="${this._t("sliderEditHint")}"${lock}>${planState.energy} kWh</button>` : `
-              <input type="range" class="plan-soc-range" data-kind="soc"
+              <input type="range" class="plan-soc-range" data-kind="soc" aria-label="${escAttr(this._t("targetSoc"))}" aria-valuetext="${defaultSoc} %"
                      min="5" max="100" step="5" value="${defaultSoc}"
                      data-lp="${escAttr(lpName)}"${lock} />
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
@@ -433,7 +433,7 @@ export const planningView = {
     const d = new Date(state.time);
     if (isNaN(d.getTime())) return "";
     const ts = d.toISOString();
-    if (hold) return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div></div>`;
+    if (hold) return this._renderPlanPreviewLoading(lpName);
     // Cache-only read: serve the cached preview, prime one fetch if absent.
     // Never refetches on its own → an idle plan card makes zero backend calls.
     // While an input change waits for its debounced fetch (_requestPlanPreview),
@@ -442,11 +442,14 @@ export const planningView = {
     const settled = !this._planPreviewDebounce[lpName];
     const res = this._wsPlanPreviewCached(opts, settled);
     if (!res) {
-      return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div></div>`;
+      return this._renderPlanPreviewLoading(lpName);
     }
-    if (res.error) {
-      return `<div class="plan-preview"><div class="plan-preview-error">${this._t("planPreviewError")}</div></div>`;
-    }
+    // Kept for the time the next answer takes (_renderPlanPreviewLoading).
+    const shown = (html) => {
+      this._planPreviewShown[lpName] = html;
+      return `<div class="plan-preview">${html}</div>`;
+    };
+    if (res.error) return shown(`<div class="plan-preview-error">${this._t("planPreviewError")}</div>`);
     const preview = res.data;
     // Without a plan the duration says why, as in evcc's own UI: 0 is a target
     // already reached, more is a plan evcc puts off because the target lies
@@ -455,11 +458,11 @@ export const planningView = {
     if (!Array.isArray(preview?.plan) || preview.plan.length === 0) {
       if (preview?.duration > 0) {
         if (settled) this._refreshWaitingPreview(lpName, opts, preview, d.getTime());
-        return `<div class="plan-preview">${this._renderPlanPreviewSummary(preview)}<div class="plan-preview-info">${this._t("planPreviewWaiting")}</div></div>`;
+        return shown(`${this._renderPlanPreviewSummary(preview)}<div class="plan-preview-info">${this._t("planPreviewWaiting")}</div>`);
       }
-      return preview?.duration === 0
-        ? `<div class="plan-preview"><div class="plan-preview-info">${this._t("planPreviewNoCharge")}</div></div>`
-        : `<div class="plan-preview"><div class="plan-preview-error">${this._t("planPreviewError")}</div></div>`;
+      return shown(preview?.duration === 0
+        ? `<div class="plan-preview-info">${this._t("planPreviewNoCharge")}</div>`
+        : `<div class="plan-preview-error">${this._t("planPreviewError")}</div>`);
     }
 
     // Fetch matching forecast for background bars.
@@ -472,11 +475,23 @@ export const planningView = {
         forecastRates = primary.data.rates;
       }
     }
-    const unit = isCo2 ? "g CO₂/kWh" : escHtml(priceScale(preview.currency, this._hass?.language).unit);
+    const unit = isCo2 ? "g CO₂/kWh" : escHtml(priceScale(preview.currency, this._lang()).unit);
 
     const chart = this._renderPlanPreviewChart(forecastRates, preview.plan, preview, unit);
     const summary = this._renderPlanPreviewSummary(preview, unit);
-    return `<div class="plan-preview">${summary}${chart}</div>`;
+    return shown(`${summary}${chart}`);
+  },
+
+  // The note while evcc computes a preview, over the space of what stood there
+  // before, or of a chart when there was nothing yet. Save and delete sit right
+  // below: a note lower than the chart moved them up and, with the answer, down
+  // again, and a click whose press and release fell on either side of that move
+  // was lost. The space is invisible and hidden from screen readers, so what it
+  // still says about the plan before does not matter.
+  _renderPlanPreviewLoading(lpName) {
+    const space = this._planPreviewShown[lpName]
+      ?? `${this._renderPlanPreviewSummary({ duration: 5400, power: 11000 })}<svg viewBox="0 0 400 80" style="width:100%;height:auto;display:block"></svg>`;
+    return `<div class="plan-preview"><div class="plan-preview-loading">${this._t("planPreviewLoading")}</div><div class="plan-preview-space" aria-hidden="true">${space}</div></div>`;
   },
 
   _renderPlanPreviewChart(forecastRates, planRates, preview, unit) {
@@ -533,14 +548,13 @@ export const planningView = {
     const xOffset = Math.round((CW - totalBarW) / 2);
     const barX0 = i => ML + xOffset + i * (bw + GAP);
 
-    // Check if forecast (non-charging) values have meaningful variation
-    const fVals = slots.filter(s => !s.charging).map(s => s.value);
-    const fMax = fVals.length > 0 ? Math.max(...fVals) : 0;
-    const fMin = fVals.length > 0 ? Math.min(...fVals) : 0;
-    const fRange = fMax - fMin;
+    // One scale for all slots: the plan charges in the cheapest ones, which
+    // would otherwise lie below it.
+    const fMin = Math.min(...slots.map(s => s.value));
+    const fRange = Math.max(...slots.map(s => s.value)) - fMin;
     const hasVariation = fRange > 0.001;
 
-    // Bar height: if forecast values vary, scale proportionally.
+    // Bar height: if the values vary, scale proportionally.
     // If flat (e.g. fixed price fallback), use fixed heights.
     const barH = (v, charging) => {
       if (hasVariation) {
@@ -620,7 +634,7 @@ export const planningView = {
     const avgLabel = isCo2 ? this._t("planPreviewCo2") : `${this._t("planPreviewCost")} Ø`;
     const avgStr = avgVal === null ? "–" : isCo2
       ? `${Math.round(avgVal)} g/kWh`
-      : escHtml(fmtPrice(avgVal, currency, this._hass?.language));
+      : escHtml(fmtPrice(avgVal, currency, this._lang()));
 
     return `<div class="plan-preview-header">
       <div class="plan-preview-left">
@@ -731,7 +745,7 @@ export const planningView = {
               <span class="rplan-field"><span class="rplan-label">${this._t("departure")}</span><span class="rplan-value">${time}</span></span>
               <span class="rplan-field"><span class="rplan-label">${this._t("targetSoc")}</span><span class="rplan-value">${soc}</span></span>
             </div>
-            <button class="toggle ${p.active ? "on" : ""}"
+            <button class="toggle ${p.active ? "on" : ""}" aria-pressed="${!!p.active}" aria-label="${escAttr([(p.weekdays || []).map(d => this._t("weekday" + d)).join(", "), time, soc].filter(Boolean).join(", "))}"
                     data-entity="${p.entityId}"
                     data-domain="switch"
                     data-on="${p.active}">
@@ -784,15 +798,25 @@ export const planningView = {
         </div>`;
   },
 
-  // Tells every card on the page that a plan was saved or deleted (each one
-  // resets its block for the loadpoint). A card Lovelace took off the page
+  // Tells every card on the page that a plan was saved or deleted: each one of
+  // the same installation (`entryId`) resets its block for the loadpoint, as
+  // two can have a loadpoint of the same name. A card Lovelace took off the page
   // meanwhile listens to nothing (disconnectedCallback): it applies the reset
   // to itself, and renders it when it comes back.
-  _planReset(detail) {
+  _planReset(fields) {
+    const detail = { ...fields, entryId: this._entryId };
     window.dispatchEvent(new CustomEvent("evcc-plan-reset", { detail }));
     if (this.isConnected) return;
     this._onPlanReset({ detail });
     this._lastRenderKey = null;
+  },
+
+  // Puts an outcome (`error`, `badge`) into the plan block. The answer can come
+  // after Lovelace took the card off the page: it renders on its return.
+  _planSay(lpName, fields) {
+    if (this._planState[lpName]) Object.assign(this._planState[lpName], fields);
+    this._lastRenderKey = null;
+    this._render();
   },
 
   // Listeners of the charge plan block: precondition, target slider with its
@@ -824,7 +848,9 @@ export const planningView = {
         if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true, error: null });
         if (before) before.moved = val;
         const span = input.nextElementSibling;
-        if (span) span.textContent = `${val} ${energy ? "kWh" : "%"}`;
+        const text = `${val} ${energy ? "kWh" : "%"}`;
+        if (span) span.textContent = text;
+        input.setAttribute("aria-valuetext", text);
       });
       // A finished change renders: the markup then carries the value the user
       // set, and a target the card sets later (another vehicle, a save, a new
@@ -883,6 +909,10 @@ export const planningView = {
     this._fresh("input.plan-time-input").forEach(input => {
       input.addEventListener("change", () => {
         const lpName = input.dataset.lp;
+        // One segment emptied to be typed anew: the field has no value then, but
+        // still shows the others. The render must not write the missing value
+        // back, which would empty them too, so it counts as rendered (morph.js).
+        if (input.validity?.badInput) input.__evccRendered = "";
         if (this._planState[lpName]) Object.assign(this._planState[lpName], { time: input.value, dirty: true, error: null });
         // The debounce first, so the render below finds it pending and asks
         // for no preview of its own; the note and the locked button follow
@@ -917,15 +947,9 @@ export const planningView = {
         // Error and badge are plan state the template renders (see the badge
         // in _renderPlanBlock); the error stands until the time or the target
         // changes, the plan is saved or deleted here, or another vehicle
-        // comes. A change made in evcc does not end it. The answer can come
-        // after Lovelace took the card off the page: it renders on its return.
-        const show = (fields) => {
-          if (this._planState[lpName]) Object.assign(this._planState[lpName], fields);
-          this._lastRenderKey = null;
-          if (this.isConnected) this._render();
-        };
-        const showError   = (msg) => show({ error: msg });
-        const showSuccess = () => show({ error: null, badge: this._planBadgeHeld(lpName, "planned") });
+        // comes. A change made in evcc does not end it.
+        const showError   = (msg) => this._planSay(lpName, { error: msg });
+        const showSuccess = () => this._planSay(lpName, { error: null, badge: this._planBadgeHeld(lpName, "planned") });
 
         const vehicleDbId = (state.vehicle && state.vehicle !== "null") ? state.vehicle : null;
         // The input runs on the browser's clock, ha-evcc reads the date on
@@ -965,17 +989,21 @@ export const planningView = {
         const resetBadge  = () => {
           if (this._planState[lpName]) Object.assign(this._planState[lpName], { error: null, badge: this._planBadgeHeld(lpName, "none") });
         };
+        const failed = (e) => {
+          console.warn("[evcc-card] delete plan:", e);
+          this._planSay(lpName, { error: `❌ ${e?.message || JSON.stringify(e) || "Unknown error"}` });
+        };
         if (vehicleDbId) {
           this._deleteVehiclePlan(vehicleDbId)
             .then(() => { resetBadge(); this._planReset({ lpName, energy: null, cleared: true }); })
-            .catch(e => console.warn("[evcc-card] delete plan:", e));
+            .catch(failed);
         } else {
           // Deleting works without a kWh target, it only needs the evcc index.
           const lpIdx = this._lpIndex(lpName);
-          if (lpIdx == null) { console.warn("[evcc-card] delete plan: no loadpoint index for", lpName); return; }
+          if (lpIdx == null) { this._planSay(lpName, { error: `❌ ${this._t("planNoTarget")}` }); return; }
           this._deleteLoadpointPlan(lpIdx)
             .then(() => { resetBadge(); this._planReset({ lpName, energy: null, cleared: true }); })
-            .catch(e => console.warn("[evcc-card] delete plan:", e));
+            .catch(failed);
         }
       });
     });
@@ -1013,8 +1041,9 @@ export const planCss = `
       select.plan-precondition-select { flex: 1; padding: 4px 8px; border: 1px solid var(--divider-color, #4b5563); border-radius: 6px; background: var(--card-background-color); color: var(--primary-text-color); font-size: .82rem; }
       .plan-row .toggle { margin-left: auto; }
       .plan-error { margin-top: 8px; padding: 6px 10px; border-radius: 6px; background: #ef444422; color: #ef4444; font-size: .78rem; word-break: break-all; }
-      .plan-preview { margin: 10px 0 4px; }
-      .plan-preview-loading { text-align: center; padding: 12px; font-size: .78rem; color: var(--secondary-text-color); }
+      .plan-preview { position: relative; margin: 10px 0 4px; }
+      .plan-preview-space { visibility: hidden; }
+      .plan-preview-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; font-size: .78rem; color: var(--secondary-text-color); }
       .plan-preview-error, .plan-preview-info { padding: 8px 10px; border-radius: 6px; background: var(--secondary-background-color, rgba(0,0,0,.08)); color: var(--secondary-text-color); font-size: .78rem; }
       .plan-preview-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 6px; }
       .plan-preview-left, .plan-preview-right { display: flex; flex-direction: column; }

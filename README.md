@@ -1,6 +1,6 @@
 # EVCC Card for Home Assistant
 
-[![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![HACS Validate](https://github.com/mkshb/hass-evcc-card/actions/workflows/validate.yaml/badge.svg)](https://github.com/mkshb/hass-evcc-card/actions/workflows/validate.yaml) <!-- LANGUAGES_START -->![Supported languages](https://img.shields.io/badge/languages-de%20%7C%20en%20%7C%20es%20%7C%20fr%20%7C%20hr%20%7C%20nl%20%7C%20pl%20%7C%20pt-blue)<!-- LANGUAGES_END --> [![GitHub Stars](https://img.shields.io/github/stars/mkshb/hass-evcc-card?style=flat)](https://github.com/mkshb/hass-evcc-card/stargazers) [![Last Commit](https://img.shields.io/github/last-commit/mkshb/hass-evcc-card)](https://github.com/mkshb/hass-evcc-card/commits/main) [![Open Issues](https://img.shields.io/github/issues/mkshb/hass-evcc-card)](https://github.com/mkshb/hass-evcc-card/issues)
+[![hacs_badge](https://img.shields.io/badge/HACS-Default-41BDF5.svg)](https://github.com/hacs/integration) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) [![HACS Validate](https://github.com/mkshb/hass-evcc-card/actions/workflows/validate.yaml/badge.svg)](https://github.com/mkshb/hass-evcc-card/actions/workflows/validate.yaml) <!-- LANGUAGES_START -->![Supported languages](https://img.shields.io/badge/languages-de%20%7C%20en%20%7C%20es%20%7C%20fr%20%7C%20hr%20%7C%20it%20%7C%20nl%20%7C%20pl%20%7C%20pt-blue)<!-- LANGUAGES_END --> [![GitHub Stars](https://img.shields.io/github/stars/mkshb/hass-evcc-card?style=flat)](https://github.com/mkshb/hass-evcc-card/stargazers) [![Last Commit](https://img.shields.io/github/last-commit/mkshb/hass-evcc-card)](https://github.com/mkshb/hass-evcc-card/commits/main) [![Open Issues](https://img.shields.io/github/issues/mkshb/hass-evcc-card)](https://github.com/mkshb/hass-evcc-card/issues)
 
 A custom Lovelace card for [Home Assistant](https://www.home-assistant.io/) that provides a comprehensive dashboard for [EVCC](https://evcc.io/) - the open-source EV charging controller - using the [ha-evcc integration](https://github.com/marq24/ha-evcc).
 
@@ -121,7 +121,7 @@ All charge points and site entities are **automatically discovered** via the HA 
 
 ## Prerequisites
 
-- [Home Assistant](https://www.home-assistant.io/) (2023.x or newer)
+- [Home Assistant](https://www.home-assistant.io/) **2024.9 or newer**: the visual editor needs the folded sections of its forms
 - [ha-evcc](https://github.com/marq24/ha-evcc) **2026.6.4 or newer**, installed and configured, with a running [EVCC](https://evcc.io/) instance connected to it. This is the first release whose WebSocket data API delivers what the plan preview, plans in kWh and the statistics rely on. On an older ha-evcc the plan preview and the statistics show a note with the required version instead, and the debug view says so too.
 - [EVCC](https://evcc.io/) **0.316 or newer** is recommended. Older versions with the **PV** and **Min+PV** modes still work, but from 0.11.0 on the card will need evcc 0.316, see [Charge modes](#charge-modes).
 - For the SoC forecast of the optimizer, grid discharging and the clear button of the grid charge limit in the `battery` mode, ha-evcc **2026.10.1 or newer** is required, for the button that recomputes the forecast **2026.10.2 or newer**. The `optimizer` mode needs ha-evcc **2026.10.1 or newer** as well.
@@ -203,7 +203,7 @@ Adding an evcc entity to a dashboard offers the card straight away: the picker s
 | `title` | `string` | *(auto)* | Replaces the default card header |
 | `loadpoint` | `string` | *(the only one)* | `loadpoint`, `compact` and `plan` mode: the charge point of the card, by name. One card shows one charge point, add a card for each further one. Can be left out when evcc has just one charge point, see [One charge point per card](#one-charge-point-per-card) |
 | `loadpoints` | `list` | *(all)* | `priority` mode: filter charge points by name |
-| `language` | `string` | *(auto)* | Override UI language |
+| `language` | `string` | *(auto)* | Override the language of the texts, numbers, dates and times |
 | `size` | `string` | *(auto)* | Fixed card scale: `small`, `medium` or `large`. When unset, the card auto-scales to its container width |
 | `no_plan` | `boolean` / `list` | *(none)* | Hide the charge plan block: `true` for the charge point(s) of the card, or a list of charge point names. The vehicle stays selectable in the header, and `compact` drops its plan tab |
 | `vehicle` | `string` | *(the only one)* | The vehicle of the `vehicle` and `repeatplan` mode, by the name ha-evcc uses in its entity ids (`ex30` for `sensor.evcc_ex30_configvehicle_soc`). Can be left out when evcc knows just one vehicle. See [`vehicle`](#vehicle) |
@@ -214,7 +214,7 @@ Adding an evcc entity to a dashboard offers the card straight away: the picker s
 | `vehicle_actions` | `boolean` | `false` | `vehicle` mode: `true` lets the card send commands to the vehicle (lock, climate, the device's buttons) |
 | `vehicle_entities` | `map` | *(auto)* | `vehicle` mode: assigns entities to the roles of the vehicle by hand, see [Assigning entities](#assigning-entities) |
 | `no_pv` | `boolean` / `list` | *(none)* | YAML only. `true` for the charge point(s) of the card, or a list of charge point names: treat them as having **no PV system**: the **Smart** mode is offered only when a dynamic tariff is configured (otherwise only **Off** / **Fast** remain), the solar share slider is hidden. evcc itself does this only when neither a PV meter nor a grid meter is configured, so most installations do not need it. See [Charge modes](#charge-modes) below |
-| `disabled_loadpoints` | `string` | `hide` | How to treat charge points disabled in the evcc configuration (ha-evcc 2026.8.8+): `hide` removes them from the card, `dim` shows them grayed out with a "Disabled" badge, `show` keeps the previous behavior |
+| `disabled_loadpoints` | `string` | `hide` | How to treat charge points disabled in the evcc configuration (ha-evcc 2026.8.8+), `loadpoint` and `compact` modes only: `hide` removes them from the card, `dim` shows them grayed out with a "Disabled" badge, `show` keeps the previous behavior. `plan` and `priority` always leave them out |
 | `site_details` | `string` | `expanded` | `collapsed` to hide the IN/OUT detail table by default in `site` and `flow` mode |
 | `charge_current_settings` | `string` | `collapsed` | `expanded` to show charge settings expanded by default |
 | `hide_settings` | `list` | *(none)* | Remove individual settings from the `loadpoint` / `compact` card: `limit_soc`, `min_soc`, `phases`, `max_current`, `min_current`, `battery_boost`, `solar_share`, `priority`, `smart_cost_limit`, `smart_feed_in_priority_limit`. See [Slider settings](#slider-settings) |
@@ -290,8 +290,8 @@ The **CHARGE SETTINGS** section is collapsed by default and can be toggled using
 - Solar share - how much of the minimum charging power has to come from solar before evcc charges on surplus, 0 to 100 % in steps of 10, with evcc's explanation below the slider (for heating loadpoints the heating power). At 100 % charging starts once the surplus covers the minimum charging power, at 0 % as soon as there is any surplus. evcc ignores the setting while a power threshold is configured for the loadpoint (`enable_threshold` / `disable_threshold`), so the card shows it locked with a hint, as evcc does. Needs evcc 0.316 and ha-evcc 2026.9.5 (`number.evcc_<loadpoint>_solar_share`); not shown with `no_pv`
 - Battery boost - lets the vehicle draw from the home battery; the slider sets the battery SoC threshold above which boosting is allowed. Only shown when ha-evcc exposes the battery boost entities (`battery_boost_limit`, `battery_boost`)
 - Priority - PV-surplus priority of this charge point relative to the others
-- Smart charging limit - threshold below which charging starts automatically; shows "Off" when set to 0; EVCC supports either CO2-based (g/kWh) **or** price-based (EUR/kWh) - not both simultaneously; the active mode is reflected in the entity's unit
-- Feed-in priority limit - threshold above which EVCC prioritizes feeding into the grid over charging from PV surplus, shown directly under the smart charging limit. Like the smart charging limit, it follows EVCC's global cost mode, so the slider is in currency/kWh (price mode) or g/kWh (CO2 mode). It has a slider, an "active" hint (from the `smart_feed_in_priority_active` sensor) and a clear button. The `smart_feed_in_priority_limit` / `smart_feed_in_priority_active` entities ship **disabled by default** in ha-evcc, so the row stays hidden until you enable them
+- Smart charging limit - threshold below which charging starts automatically. Without a limit the slider reads "none", 0 and negative prices are limits like any other, and the clear button removes it. The "active" hint comes from evcc itself (the `smart_cost_active` sensor). EVCC supports either CO2-based (g/kWh) **or** price-based (EUR/kWh) - not both simultaneously; the active mode is reflected in the entity's unit
+- Feed-in priority limit - threshold above which EVCC prioritizes feeding into the grid over charging from PV surplus, shown directly under the smart charging limit. EVCC compares it with the feed-in tariff, so it is always a price, also while the smart charging limit is in g/kWh. It has a slider, an "active" hint (from the `smart_feed_in_priority_active` sensor) and a clear button. The `smart_feed_in_priority_limit` / `smart_feed_in_priority_active` entities ship **disabled by default** in ha-evcc, so the row stays hidden until you enable them
 
 > **Price mode - slider range issue:** When switching the smart charging mode in EVCC from CO2-based to price-based, ha-evcc may not recreate the limit entity. The slider then still shows the CO2 range (0-500 g/kWh) instead of the price range. To fix this, go to Settings -> Devices & Services -> ha-evcc -> **Reconfigure**, and enable the option **"Remove and recreate all Devices"**.
 
@@ -486,6 +486,7 @@ PV surplus priority management: reorder all loadpoints by drag-and-drop to set w
 - One row per discovered loadpoint, sorted by current priority (highest at top)
 - The list follows evcc until you drag a row. While Home Assistant has no value for one of the priorities, that row shows a dash and nothing can be dragged or applied
 - Drag the ⋮⋮ handle to reorder; the rendered target value updates live
+- By keyboard: focus the handle, the arrow keys, Home and End move the row
 - Rows with a target that differs from the current entity state are highlighted in amber and show the old value as `(N)` next to the target
 - **Apply** writes the new priorities via `number.set_value` for every loadpoint whose value would change. Values are assigned contiguously: top = `N-1`, bottom = `0`
 - **Reset** discards unapplied changes and re-syncs the visible order to the current state
@@ -693,7 +694,7 @@ While one of them is disabled, the charge point header shows a small **warning t
 ## Translations
 
 <!-- LANGUAGES_START -->
-![Supported languages](https://img.shields.io/badge/languages-de%20%7C%20en%20%7C%20es%20%7C%20fr%20%7C%20hr%20%7C%20nl%20%7C%20pl%20%7C%20pt-blue)
+![Supported languages](https://img.shields.io/badge/languages-de%20%7C%20en%20%7C%20es%20%7C%20fr%20%7C%20hr%20%7C%20it%20%7C%20nl%20%7C%20pl%20%7C%20pt-blue)
 <!-- LANGUAGES_END -->
 
 The card ships with multiple languages and automatically uses the language configured in Home Assistant. You can override it per card in the visual editor or via the `language` config option.

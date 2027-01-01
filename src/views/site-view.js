@@ -1,23 +1,14 @@
 import { _discoverDeviceSources } from "../core/entity-discovery.js";
-import { stateVal, attr, unitStr, numVal } from "../utils/state.js";
+import { stateVal, attr, unitStr, numVal, kwVal, kwhVal } from "../utils/state.js";
 import { escHtml } from "../utils/html.js";
 
 // Site mode. Methods are mixed into EvccCard.prototype.
 export const siteView = {
   _renderSiteBlock(site, loadpoints = {}) {
-    const kw = id => {
-      if (!id) return 0;
-      const raw  = parseFloat(stateVal(this._hass, id)) || 0;
-      const unit = unitStr(this._hass, id);
-      return unit === "kW" ? raw : raw / 1000;
-    };
+    const kw = id => kwVal(this._hass, id) ?? 0;
     // A counter reading: null without the entity (its row stays hidden), NaN
     // while it has no number (unavailable), which reads as a dash, not 0 kWh.
-    const kwh = id => {
-      if (!id) return null;
-      const v = parseFloat(stateVal(this._hass, id));
-      return Number.isFinite(v) ? v : NaN;
-    };
+    const kwh = id => id ? kwhVal(this._hass, id) ?? NaN : null;
 
     const nameFromEntity = (entityId) => entityId ? (attr(this._hass, entityId, "title") ?? null) : null;
     const pvSources = this._liveSources(site, "pv", "power", "energy").map(s => ({
@@ -28,9 +19,11 @@ export const siteView = {
       ? pvSources.reduce((sum, s) => sum + kw(site[s.key]), 0)
       : kw(site.pv_power);
     const pvEnergyIds = pvSources.map(s => site[s.energyKey]).filter(Boolean);
-    const pvKwh = pvEnergyIds.length > 0
-      ? pvEnergyIds.reduce((sum, id) => sum + (kwh(id) ?? 0), 0)
-      : kwh(site.pv_energy);
+    // evcc's own total first: not every plant has a counter, and the sum of
+    // the others would be too low.
+    const pvTotal = kwh(site.pv_energy);
+    const pvKwh = Number.isFinite(pvTotal) || !pvEnergyIds.length ? pvTotal
+      : pvEnergyIds.reduce((sum, id) => sum + kwh(id), 0);
     const gridPow = kw(site.grid_power);
     const battPow = kw(site.battery_power);
     const homePow = kw(site.home_power);
@@ -45,7 +38,6 @@ export const siteView = {
 
     const totalIn  = Math.max(pvPow + battDischPow + bezugPow, 0.001);
 
-    const pvPct      = Math.round(pvPow      / totalIn * 100);
     const battDPct   = Math.round(battDischPow / totalIn * 100);
     const gridInPct  = Math.round(bezugPow   / totalIn * 100);
 
@@ -64,7 +56,6 @@ export const siteView = {
     const fmt     = v => v < 10 ? v.toFixed(1) : Math.round(v).toString();
     const useWatt = Math.max(totalIn, totalOut) < 1;
     const fmtPow  = v => useWatt ? `${Math.round(v * 1000)} W` : `${fmt(v)} kW`;
-    const fmtKw   = v => `${fmt(v)} kW`;
     const fmtKwh  = v => v === null || !Number.isFinite(v) ? "–" : `${fmt(v)} kWh`;
 
     // Lifetime meter readings; kwh() yields null for a missing entity and the
@@ -75,11 +66,6 @@ export const siteView = {
     // what it takes in its return energy (core/site.go).
     const battCKwh   = kwh(site.battery_return_energy);
     const battDKwh   = kwh(site.battery_energy);
-
-    const hasBatt   = site.battery_power && (battDischPow > 0.05 || battChargePow > 0.05);
-    const hasGrid   = bezugPow > 0.05 || feedinPow > 0.05;
-    const hasPV     = pvPow > 0.05;
-    const hasCharge = chargePow > 0.05;
 
     const segments = [
       { cls: "seg-pv",         pct: pvSelfPct,    label: fmtPow(pvSelfPow),    color: "var(--evcc-green)",  show: pvSelfPow > 0.05 },
@@ -96,24 +82,12 @@ export const siteView = {
       if (segments.length) segments[segments.length - 1].pct += diff;
     }
 
-    const topLabels = [
-      hasPV         ? { icon: "☀️",  val: fmtKw(pvPow),        pct: pvPct / 2 } : null,
-      battDischPow > 0.05 ? { icon: "🔋↑", val: fmtKw(battDischPow), pct: pvPct + battDPct / 2 } : null,
-      bezugPow > 0.05     ? { icon: "⚡↓", val: fmtKw(bezugPow),     pct: pvPct + battDPct + gridInPct / 2 } : null,
-    ].filter(Boolean);
-
     const bottomSegs = [
       { icon: "🏠",  val: fmtPow(houseOnlyPow), pct: homePct,   show: houseOnlyPow > 0.05 },
-      { icon: "🔌",  val: fmtPow(chargePow),     pct: chargePct, show: hasCharge },
+      { icon: "🔌",  val: fmtPow(chargePow),     pct: chargePct, show: chargePow > 0.05 },
       { icon: "🔋",  val: fmtPow(battChargePow), pct: battCPct,  show: battChargePow > 0.05 },
       { icon: "🗼",  val: fmtPow(feedinPow),     pct: feedinPct, show: feedinPow > 0.05 },
     ].filter(s => s.show);
-
-    let cumPct = 0;
-    bottomSegs.forEach(s => {
-      s.midPct = cumPct + s.pct / 2;
-      cumPct += s.pct;
-    });
 
     const SVG_W        = 1000;
     const LABEL_W      = 60;
@@ -129,10 +103,6 @@ export const siteView = {
 
     const TOP_TIP_Y    = BAR_Y - BRACE_TOP_H + 10;
     const BOT_TIP_Y    = BAR_Y + BAR_H + BRACE_BOT_H - 10;
-
-    const COL_BRACE    = "currentColor";
-    const COL_TEXT     = "currentColor";
-    const COL_LABEL    = "currentColor";
 
     const BRACE_R = 14;
     const BRACE_GAP = 8;
@@ -333,7 +303,7 @@ export const siteView = {
         <div class="lp-header">
           <span class="lp-name">${escHtml(this._config.title || this._t("overview"))}</span>
         </div>
-        <div class="flow-wrap-clickable" role="button" tabindex="0" data-action="toggle-site"
+        <div class="flow-wrap-clickable" role="button" tabindex="0" aria-expanded="${!!siteExpanded}" data-action="toggle-site"
              title="${siteExpanded ? this._t("siteCollapse") : this._t("siteExpand")}">
           ${flowBar}
         </div>
@@ -361,12 +331,7 @@ export const siteView = {
   // the side the power flows (import and discharge in, export and charge out,
   // idle in), so their move between the sections leaves the height as it is.
   _renderSiteInOut(site, loadpoints = {}) {
-    const kw = id => {
-      if (!id) return 0;
-      const raw  = parseFloat(stateVal(this._hass, id)) || 0;
-      const unit = unitStr(this._hass, id);
-      return unit === "kW" ? raw : raw / 1000;
-    };
+    const kw = id => kwVal(this._hass, id) ?? 0;
     const ON = 0.05;
     const nameFromEntity = (entityId) => entityId ? (attr(this._hass, entityId, "title") ?? null) : null;
     const pvSources = this._liveSources(site, "pv", "power").map(s => ({
@@ -392,17 +357,23 @@ export const siteView = {
     const svg = (path, fill = "currentColor") =>
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="14" height="14" fill="${fill}" style="vertical-align:middle"><path d="${path}"/></svg>`;
 
-    const row = (icon, label, pw, pwClass = "", indent = false, entityId = null) => `
+    // 0 only where a sensor says so: with none of its entities (`ids`) having a
+    // number the power is not known, which reads as a dash.
+    const shown = (pw, ids) => {
+      const has = ids.filter(Boolean);
+      return !pw && has.length && has.every(id => numVal(this._hass, id) === null) ? "–" : fmtPow(pw);
+    };
+    const row = (icon, label, pw, pwClass = "", indent = false, entityId = null, ids = [entityId]) => `
       <div class="site-row${indent ? " site-row-indent" : ""}${pw > ON ? "" : " site-row-idle"}${entityId ? " site-row-clickable" : ""}"${entityId ? ` data-more-info="${entityId}"` : ""}>
         <span class="site-row-icon">${icon}</span>
         <span class="site-row-label"><span class="site-row-name">${escHtml(label)}</span></span>
-        <span class="site-row-pw ${pw > ON ? pwClass : ""}">${fmtPow(pw)}</span>
+        <span class="site-row-pw ${pw > ON ? pwClass : ""}">${shown(pw, ids)}</span>
       </div>`;
-    const section = (title, total, rows) => `
+    const section = (title, total, ids, rows) => `
       <div class="site-section">
         <div class="site-section-head">
           <span class="site-section-title">${escHtml(title)}</span>
-          <span class="site-section-total">${fmtPow(total)}</span>
+          <span class="site-section-total">${shown(total, ids)}</span>
         </div>
         ${rows}
       </div>`;
@@ -428,6 +399,8 @@ export const siteView = {
       ? row(svg(SITE_MDI.tower), this._t("gridExport"), feedinPow, "site-pw-yellow", false, site.grid_power)
       : row(svg(SITE_MDI.tower), this._t(bezugPow > ON ? "gridImport" : "grid"), bezugPow, "", false, site.grid_power);
 
+    const pvIds = [site.pv_power, ...pvSources.map(s => site[s.key])];
+    const lpIds = Object.values(loadpoints).map(ents => ents.charge_power);
     const lpRows = Object.entries(loadpoints).map(([lpName, ents]) => {
       const unit  = ents.vehicle_soc ? unitStr(this._hass, ents.vehicle_soc) : "";
       const socV  = numVal(this._hass, ents.vehicle_soc);
@@ -437,15 +410,15 @@ export const siteView = {
       return row(icon, val ? `${title} – ${val}` : title, kw(ents.charge_power), "site-pw-blue", true, ents.charge_power);
     }).join("");
 
-    const inSection = section(this._t("in"), pvPow + battDischPow + bezugPow, [
-      row(svg(SITE_MDI.solar), this._t("generation"), pvPow, "site-pw-green", false, site.pv_power),
+    const inSection = section(this._t("in"), pvPow + battDischPow + bezugPow, [...pvIds, site.battery_power, site.grid_power], [
+      row(svg(SITE_MDI.solar), this._t("generation"), pvPow, "site-pw-green", false, site.pv_power, pvIds),
       pvRows,
       battOut ? "" : battRows,
       gridOut ? "" : gridRow,
     ].join(""));
-    const outSection = section(this._t("out"), homePow + chargePow + battChargePow + feedinPow, [
+    const outSection = section(this._t("out"), homePow + chargePow + battChargePow + feedinPow, [site.home_power, ...lpIds], [
       row(svg(SITE_MDI.home), this._t("consumption"), homePow, "", false, site.home_power),
-      lpRows ? row(svg(SITE_MDI.ev), this._t("chargePoint"), chargePow, "site-pw-blue") + lpRows : "",
+      lpRows ? row(svg(SITE_MDI.ev), this._t("chargePoint"), chargePow, "site-pw-blue", false, null, lpIds) + lpRows : "",
       battOut ? battRows : "",
       gridOut ? gridRow : "",
     ].join(""));

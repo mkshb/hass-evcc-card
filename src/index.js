@@ -17,7 +17,7 @@
  */
 
 import { EVCC_CARD_VERSION } from "./core/constants.js";
-import { locateEntity } from "./core/entity-discovery.js";
+import { installedPrefixes, locateEntity } from "./core/entity-discovery.js";
 import { EvccCard } from "./evcc-card.js";
 import { EvccCardEditor } from "./evcc-card-editor.js";
 
@@ -39,9 +39,10 @@ console.info(
 function entitySuggestion(hass, entityId) {
   const hit = locateEntity(hass, entityId);
   if (!hit) return null;
-  // Only a second installation needs its prefix written into the config, the
-  // default one is what the card detects by itself.
-  const base = hit.prefix === "evcc_" ? {} : { prefix: hit.prefix };
+  // With one installation the card detects `evcc_` by itself. With several it
+  // takes the first one of the registry, which need not be the entity's: each
+  // suggestion then names its own.
+  const base = hit.prefix === "evcc_" && installedPrefixes(hass).length < 2 ? {} : { prefix: hit.prefix };
   const card = (mode, extra) => ({ type: "custom:evcc-card", mode, ...extra, ...base });
   return hit.loadpoint
     ? [

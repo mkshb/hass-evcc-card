@@ -1,4 +1,4 @@
-import { stateVal, attr, isOn, isLive, numVal } from "../utils/state.js";
+import { stateVal, attr, isOn, isLive, numVal, kwVal, kwhVal } from "../utils/state.js";
 import { escHtml, escAttr } from "../utils/html.js";
 import { evccDate, fmtPrice } from "../utils/format.js";
 import { AXIS_FONT } from "../components/chart-px.js";
@@ -26,6 +26,9 @@ const SUGGESTION_ACTIONS = ["normal", "hold", "holddischarge", "charge", "holdch
 // result is in, at most FORECAST_BUSY.
 const FORECAST_RECHECK = [3000, 10000];
 const FORECAST_BUSY    = 15 * 1000;
+// Without a change in HA the card renders once a minute: now moves on, and a
+// new plan is asked for (_battScheduleRefresh).
+const REFRESH = 60 * 1000;
 
 // The settings tab last picked, per ha-evcc instance (prefix), so a card that
 // is opened again shows it. Storage that fails (private mode, full) only means
@@ -74,6 +77,7 @@ const icon = (path, size = 18, color = "currentColor") =>
 export const batteryView = {
   _renderBatteryBlock(site) {
     if (!site.battery_soc) return this._renderBattMissing(site);
+    this._battScheduleRefresh();
     const forecast = this._battForecast();
     return `
       <div class="battery-block">
@@ -85,6 +89,14 @@ export const batteryView = {
         ${this._config.hide_soc_chart === true ? "" : this._renderBattHistory(site, forecast)}
         ${this._renderBattSettings(site)}
       </div>`;
+  },
+
+  _battScheduleRefresh() {
+    if (this._battRefreshTimer) return;
+    this._battRefreshTimer = setTimeout(() => {
+      this._battRefreshTimer = null;
+      if (this._config.mode === "battery") this._render();
+    }, this._battRefreshMs ?? REFRESH);
   },
 
   // Without the state of charge there is no battery to show: instead of an
@@ -123,8 +135,8 @@ export const batteryView = {
       const soc   = socId ? parseFloat(stateVal(this._hass, socId)) : NaN;
       if (isNaN(soc)) continue;
       const pId   = site[`battery_${i}_power`];
-      const power = pId ? parseFloat(stateVal(this._hass, pId)) : NaN;
-      out.push({ index: i, socId, powerId: pId, soc, power: isNaN(power) ? null : power, suggestion: this._battSuggestion(socId) });
+      const power = kwVal(this._hass, pId);
+      out.push({ index: i, socId, powerId: pId, soc, power, suggestion: this._battSuggestion(socId) });
     }
     return out;
   },
@@ -140,14 +152,14 @@ export const batteryView = {
 
   // A number in the HA language ("2,9" in German), at most `d` decimals.
   _battNum(v, d = 1) {
-    return Number(v).toLocaleString(this._hass?.language || "en", { maximumFractionDigits: d });
+    return Number(v).toLocaleString(this._lang(), { maximumFractionDigits: d });
   },
 
-  // evcc's power sign: positive discharges, negative charges.
+  // A power in kW. evcc's power sign: positive discharges, negative charges.
   _battPowerText(power) {
     if (power == null) return "";
-    if (Math.abs(power) < 50) return this._t("battIdle");
-    const kw = `${this._battNum(Math.abs(power) / 1000)} kW`;
+    if (Math.abs(power) < 0.05) return this._t("battIdle");
+    const kw = `${this._battNum(Math.abs(power))} kW`;
     return power > 0 ? this._t("battDischarging", { power: kw }) : this._t("battCharging", { power: kw });
   },
 
@@ -160,15 +172,15 @@ export const batteryView = {
     // a dash instead of an empty battery at 0 %.
     const socRaw  = numVal(this._hass, site.battery_soc);
     const soc     = socRaw ?? 0;
-    const power   = site.battery_power ? parseFloat(stateVal(this._hass, site.battery_power)) : NaN;
-    const cap     = site.battery_capacity ? parseFloat(stateVal(this._hass, site.battery_capacity)) : NaN;
+    const power   = kwVal(this._hass, site.battery_power);
+    const cap     = kwhVal(this._hass, site.battery_capacity);
     const devices = this._battDevices(site);
     const color   = socRaw === null ? "var(--secondary-text-color)" : this._battSocColor(soc);
 
     const energy = cap > 0 && socRaw !== null
       ? `<div class="batt-stat"${moreInfo(site.battery_capacity)}><span class="batt-stat-label">${this._t("battEnergy")}</span><span class="batt-stat-val">${this._t("battOfTotal", { val: this._battNum(soc / 100 * cap), total: `${this._battNum(cap)} kWh` })}</span></div>`
       : "";
-    const powerHtml = !isNaN(power)
+    const powerHtml = power !== null
       ? `<div class="batt-stat"${moreInfo(site.battery_power)}><span class="batt-stat-label">${this._t("battPower")}</span><span class="batt-stat-val">${this._battPowerText(power)}</span></div>`
       : "";
 
@@ -189,7 +201,7 @@ export const batteryView = {
     return `
       <div class="batt-status">
         <div class="batt-status-main">
-          <span class="batt-status-icon" style="color:${color}"${moreInfo(site.battery_soc)}>${icon(MDI.battery, 32, color)}</span>
+          <span class="batt-status-icon" aria-label="${escAttr(this._t("homeBattery"))}" style="color:${color}"${moreInfo(site.battery_soc)}>${icon(MDI.battery, 32, color)}</span>
           <span class="batt-status-soc" style="color:${color}"${moreInfo(site.battery_soc)}>${socRaw === null ? "–" : `${Math.round(soc)} %`}</span>
           <div class="batt-status-stats">${energy}${powerHtml}</div>
         </div>
@@ -236,7 +248,7 @@ export const batteryView = {
 
   // "14:30", "morgen 06:15" or "Fr 06:15" relative to today.
   _battTimeLabel(d) {
-    const lang  = this._hass?.language || "en";
+    const lang  = this._lang();
     const clock = d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
     const day   = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const diff  = Math.round((day(d) - day(new Date())) / DAY);
@@ -251,7 +263,9 @@ export const batteryView = {
   // both null while the optimizer is off. The card converts it the way evcc's
   // own battery view does (assets/js/components/Battery/history.ts). Null while
   // the command is missing, pending, failed or there is nothing to show.
+  // Switched off in evcc there is no plan either: ha-evcc keeps the last one.
   _battForecast() {
+    if (this._optSwitchedOff(this._cachedEntities?.site)) return null;
     const data = this._wsOptimizer()?.data;
     if (!data) return null;
     const series = this._battForecastSeries(data.evopt);
@@ -534,7 +548,7 @@ export const batteryView = {
 
     // Hour ticks every six hours; midnight carries the weekday, bold and in the
     // text colour, as the days are what the eye finds its way by.
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     let ticks = "";
     const first = new Date(win.start); first.setMinutes(0, 0, 0);
     for (let t = first.getTime() + HOUR; t < win.end; t += HOUR) {
@@ -651,7 +665,7 @@ export const batteryView = {
   _renderBattDetail(t) {
     const last = this._battLast;
     if (!last) return "";
-    const lang   = this._hass?.language || "en";
+    const lang   = this._lang();
     const future = t > last.win.now;
     const now    = Date.now();
     const rel    = Math.floor(t / SLOT) === Math.floor(now / SLOT) ? this._t("battActiveNow")
@@ -664,7 +678,9 @@ export const batteryView = {
     h += row(this._t(future ? "battSocForecast" : "battHistory"), soc == null ? "–" : `${this._battNum(soc, 0)} %`,
       `<i class="opt-swatch line${future ? " batt-dash" : ""}" style="--sw:var(--evcc-blue)"></i>`);
     for (const kind of last.kinds) {
-      const band = last.bands.find(b => b.kind === kind && b.s <= t && t < b.e);
+      // What runs right now ends at now in the chart, and is still on.
+      const on   = last.bands.find(b => b.kind === kind && !b.future && b.s <= t && t === last.win.now && b.e === t);
+      const band = on ?? last.bands.find(b => b.kind === kind && b.s <= t && t < b.e);
       h += row(this._t(kind === "charge" ? "battTabGridCharge" : "battTabGridDischarge"),
         band ? this._t(band.future ? "battPlanned" : "battActive") : "–",
         `<i class="opt-swatch band" style="--sw:${BAND_COLOR[kind]}"></i>`);
@@ -680,7 +696,8 @@ export const batteryView = {
     if (!last || t == null) return;
     const { win } = last;
     t = Math.max(win.start, Math.min(win.end, t));
-    this._battSel = t;
+    // Picked at now, the line follows now: nothing picked (_battSelected).
+    this._battSel = t === win.now ? null : t;
     const cur  = this._battCursor(t);
     const root = this.shadowRoot;
     const line = root.querySelector(".batt-cursor");
@@ -753,7 +770,7 @@ export const batteryView = {
     return `
       <div class="batt-switch-row${locked ? " locked" : ""}">
         <span class="batt-switch-desc"${moreInfo(infoId)}>${desc}</span>
-        <button class="batt-discharge-toggle ${on ? "on" : ""}" role="switch" aria-checked="${on}" data-on="${on}" ${attrs}${locked ? " disabled" : ""}>
+        <button class="batt-discharge-toggle ${on ? "on" : ""}" role="switch" aria-checked="${on}"${/aria-label=/.test(attrs) ? "" : ` aria-label="${escAttr(String(desc).replace(/<[^>]*>/g, ""))}"`} data-on="${on}" ${attrs}${locked ? " disabled" : ""}>
           <span class="batt-toggle-knob"></span>
         </button>
       </div>`;
@@ -794,12 +811,12 @@ export const batteryView = {
       : o === 100 ? this._t("battBufferStartFull") : this._t("battBufferStartAbove", { soc: `${o} %` });
 
     // `line`: the value has a line in the chart and takes its colour.
-    const inlineSelect = (entityId, v, filtered, labelFn, line = null) => {
+    const inlineSelect = (entityId, v, filtered, labelFn, name, line = null) => {
       if (!entityId || v === null || !filtered.length) return "";
       const options = filtered.map(o =>
         `<option value="${o}"${o === v ? " selected" : ""}>${labelFn ? labelFn(o) : `${o} %`}</option>`).join("");
       const cls = line && this._battRefLine(v) ? ` ${line}` : "";
-      return `<select class="batt-inline-select${cls}" data-entity="${entityId}">${options}</select>`;
+      return `<select class="batt-inline-select${cls}" data-entity="${entityId}" aria-label="${escAttr(name)}">${options}</select>`;
     };
 
     const item = (path, title, text, id) => `
@@ -810,13 +827,13 @@ export const batteryView = {
 
     const items = [];
     if (site.priority_soc && priorityVal !== null) {
-      const sel = inlineSelect(site.priority_soc, priorityVal, priorityOpts, null, "priority");
+      const sel = inlineSelect(site.priority_soc, priorityVal, priorityOpts, null, this._t("battPriorityTitle"), "priority");
       items.push(item(MDI.sun, this._t("battPriorityTitle"),
         this._t(priorityVal > 0 ? "battPriority" : "battPriorityNone", { soc: sel }), site.priority_soc));
     }
     if (site.buffer_soc && bufferVal !== null) {
-      const sel   = inlineSelect(site.buffer_soc, bufferVal, bufferOpts, null, "buffer");
-      const start = inlineSelect(site.buffer_start_soc, bufferStartVal, bufferStartOpts, bufferStartLabel);
+      const sel   = inlineSelect(site.buffer_soc, bufferVal, bufferOpts, null, this._t("battBufferTitle"), "buffer");
+      const start = inlineSelect(site.buffer_start_soc, bufferStartVal, bufferStartOpts, bufferStartLabel, this._t("battBufferTitle"));
       items.push(item(MDI.bolt, this._t("battBufferTitle"),
         this._t(bufferVal < 100 ? "battBuffer" : "battBufferNone", { soc: sel, start }), site.buffer_soc));
     }
@@ -923,7 +940,7 @@ export const batteryView = {
     // The feed-in tariff is always a price; the planner follows the cost type.
     // A price reads in ct as in evcc (fmtPrice), a CO₂ intensity in g/kWh.
     const isCo2 = kind === "planner" && res.data.smartCostType === "co2";
-    const lang  = this._hass?.language || "en";
+    const lang  = this._lang();
     const fmt   = v => isCo2 ? `${this._battNum(v, 0)} g/kWh` : fmtPrice(v, res.data.currency, lang);
     const vals  = slots.map(r => r.v);
     const min   = Math.min(...vals), max = Math.max(...vals);

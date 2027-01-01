@@ -2,8 +2,8 @@ import { discoverVehicles, selectVehicle } from "../core/entity-discovery.js";
 import { classifyVehicleDevice, resolveVehicleDevice, evccVehicleTitle, vehicleDeviceState,
          vehicleOverride, hasVehicleDeviceData } from "../core/vehicle-device.js";
 import { VEHICLE_FEATURES, isVehicleImageUrl, isMediaSourceId, vehicleSlug } from "../core/constants.js";
-import { stateVal, unitStr, isOn } from "../utils/state.js";
-import { fmtClock, durationSeconds, socFillGradient, socTrackBg, fmtRemainingDuration } from "../utils/format.js";
+import { stateVal, unitStr, isOn, kwhVal } from "../utils/state.js";
+import { fmtClock, durationSeconds, socFillGradient, socTrackBg, fmtRemainingDuration, fmtHours } from "../utils/format.js";
 import { escHtml, escAttr } from "../utils/html.js";
 
 const ICON_BATTERY  = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="13" height="13" fill="var(--secondary-text-color)"><path d="M15.67,4H14V2H10V4H8.33C7.6,4 7,4.6 7,5.33V20.67C7,21.4 7.6,22 8.33,22H15.67C16.4,22 17,21.4 17,20.67V5.33C17,4.6 16.4,4 15.67,4M13,18H11V16H9L12,11V14H14L13,18Z"/></svg>`;
@@ -141,7 +141,7 @@ export const vehicleView = {
   _vehicleAge(updated) {
     if (!updated) return "";
     const min = Math.max(0, Math.round((Date.now() - updated) / 60000));
-    const lang = this._config.language || this._hass?.language || "en";
+    const lang = this._lang();
     let text;
     try {
       const rtf = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
@@ -575,7 +575,7 @@ export const vehicleView = {
     if (!lp?.connected || !this._hasPlanBlock(lp.ents, true)) return "";
     const ents   = lp.ents;
     const time   = ents.effective_plan_time ? stateVal(this._hass, ents.effective_plan_time) : null;
-    const when   = fmtClock(time, this._config.language || this._hass?.language || "en");
+    const when   = fmtClock(time, this._lang());
     const active = ents.plan_active ? isOn(this._hass, ents.plan_active) : false;
     const energy = this._planKind(ents) === "energy";
     const goalId = energy ? ents.plan_energy : ents.effective_plan_soc;
@@ -609,7 +609,7 @@ export const vehicleView = {
       const v = parseFloat(stateVal(this._hass, entityId));
       return isNaN(v) ? null : v;
     };
-    const energy   = num(vehicle.sessions_energy);
+    const energy   = kwhVal(this._hass, vehicle.sessions_energy);
     const cost     = num(vehicle.sessions_cost);
     const rawDuration = num(vehicle.sessions_duration);
     const duration = rawDuration === null ? null : durationSeconds(rawDuration, unitStr(this._hass, vehicle.sessions_duration));
@@ -626,7 +626,7 @@ export const vehicleView = {
         <div class="session-grid">
           ${energy   !== null ? item(vehicle.sessions_energy,   this._t("energy"), `${Math.round(energy)} kWh`) : ""}
           ${cost     !== null ? item(vehicle.sessions_cost,     this._t("cost"), `${cost.toFixed(2)} ${escHtml(costUnit)}`) : ""}
-          ${duration !== null ? item(vehicle.sessions_duration, this._t("vehicleChargeDuration"), `${Math.round(duration / 3600)} h`) : ""}
+          ${duration !== null ? item(vehicle.sessions_duration, this._t("vehicleChargeDuration"), fmtHours(duration)) : ""}
         </div>
       </div>`;
   },
