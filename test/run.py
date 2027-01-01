@@ -2082,6 +2082,35 @@ def units(browser, port, t):
             t.check(seen[name] == want and re.search(r"[1-9]", want), f"{mode}: {name} read the same", str(diff))
 
 
+def no_values(browser, port, t):
+    """evcc not reached: nothing is known, which is not 0."""
+    P = ["sensor.evcc_pv_power", "sensor.evcc_pv_0_power", "sensor.evcc_pv_1_power", "sensor.evcc_grid_power", "sensor.evcc_home_power",
+         "sensor.evcc_battery_power", "sensor.evcc_battery_0_power", "sensor.evcc_openwb_charge_power", "sensor.evcc_wp_charge_power"]
+    t.group("site, flow, grid - powers that are not there")
+    for state in ("unavailable", "unknown", "0"):
+        gone = state != "0"
+        for mode in ("site", "flow", "grid"):
+            page = new_page(browser, 480, 1800)
+            errors = open_card(page, port, config={"mode": mode}, set={id: state for id in P})
+            got = page.evaluate("""() => { const r = window.__card.shadowRoot, t = s => [...r.querySelectorAll(s)].map(e => e.textContent.replace(/\\s+/g, " ").trim());
+              return { vals: t(".site-section-total, .site-section:not(:last-child) .site-row-pw, .s2-chip-sub"), net: t(".s2-net-value, .s2-net-status, .s2-pv-badge") }; }""")
+            powers = [v.split(" · ")[0] for v in got["vals"] if "kWh" not in v]
+            t.check(len(powers) >= 4 and all((v == "–") if gone else v in ("0 W", "0.0 kW", "Ruhe") or v.startswith("0") for v in powers) and not errors,
+                    f"{mode}, {state}: {'dashes' if gone else 'zeros'}", json.dumps(got, ensure_ascii=False))
+            if mode == "grid":
+                t.check(got["net"] == (["–", "nicht verfügbar", "– % Solar"] if gone else ["–", "Netzunabhängig", "0 % Solar"]), f"grid, {state}: the status", json.dumps(got["net"], ensure_ascii=False))
+            done(page)
+    t.group("slider - settings that are not there")
+    page = new_page(browser, 480, 2000)
+    errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb", "charge_current_settings": "expanded"})
+    read = lambda: page.evaluate("Object.fromEntries([...window.__card.shadowRoot.querySelectorAll('input[type=range][data-entity]')].map(i => [i.dataset.entity, i.nextElementSibling.textContent.trim()]))")
+    was = read()
+    page.evaluate("""ids => { const h = window.__hass, states = { ...h.states }; for (const id of ids) states[id] = { ...states[id], state: "unavailable" }; h.states = states; window.__card.hass = { ...h }; }""", list(was))
+    settle(page); now = read()
+    t.check(len(was) >= 4 and all(v != "–" for v in was.values()) and set(was) - set(now) <= {"number.evcc_openwb_solar_share"} and set(now.values()) == {"–"} and not errors, "each slider reads a dash while its entity is unavailable", json.dumps([was, now], ensure_ascii=False))
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7967,7 +7996,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

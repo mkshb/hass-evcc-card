@@ -188,8 +188,8 @@ export const socControl = {
   // `locked` draws the slider and its value unusable, for a setting evcc does
   // not take right now (the solar share while a power threshold is set).
   // `unsetLabel`: shown instead of a number while the limit is not set (ha-evcc
-  // reports that as "unknown"; the slider then sits at 0). Unavailable (evcc
-  // not reached) says nothing about the limit: a dash then.
+  // reports that as "unknown"; the slider then sits at 0). Any other setting
+  // without a number (evcc not reached) reads as a dash, not as 0.
   _sliderRow(entityId, label, zeroLabel = null, locked = false, unsetLabel = null) {
     const domain  = entityId.split(".")[0];
     const _v      = parseFloat(stateVal(this._hass, entityId));
@@ -234,7 +234,7 @@ export const socControl = {
                  data-entity="${entityId}"
                  data-domain="${domain}"${locked ? " disabled" : ""} />
           <button type="button" class="slider-val" data-slider-edit${locked ? " disabled" : ""}
-                  title="${this._t("sliderEditHint")}">${unsetLabel && isNaN(_v) ? (stateVal(this._hass, entityId) === "unknown" ? unsetLabel : "–") : zeroLabel && val === 0 ? zeroLabel : escHtml(this._sliderText(entityId, val, step, unit))}</button>
+                  title="${this._t("sliderEditHint")}">${isNaN(_v) ? (unsetLabel && stateVal(this._hass, entityId) === "unknown" ? unsetLabel : "–") : zeroLabel && val === 0 ? zeroLabel : escHtml(this._sliderText(entityId, val, step, unit))}</button>
         </div>
       </div>`;
   },
