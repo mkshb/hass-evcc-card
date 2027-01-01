@@ -240,10 +240,12 @@ export class EvccCard extends HTMLElement {
       this._updateLiveValues();
       return;
     }
-    // The vehicle mode finds the device of the vehicle's own integration in
-    // HA's entity and device registries. They can arrive after the states (on
-    // page load) or change while no state moves, so a new registry starts the
-    // render over; the state check below would not see it.
+    // HA's entity registry tells which entities are ha-evcc's and which belong
+    // to a second installation, and the vehicle mode finds the device of the
+    // vehicle's own integration in it and in the device registry. They can
+    // arrive after the states (on page load) or change while no state moves, so
+    // a new registry starts the render over; the state check below would not
+    // see it.
     if (this._registriesMoved(hass)) this._lastRenderKey = null;
     // Home Assistant sets `hass` on every state change anywhere in the system,
     // and the key below walks every evcc entity with its attributes. HA keeps
@@ -295,26 +297,28 @@ export class EvccCard extends HTMLElement {
   }
 
   // The evcc entity ids under the current prefix. Re-filtered only when the
-  // entity count or the prefix changes, not on every value update. Returns true
+  // entity count or the prefix changes or one of them is gone (renamed in HA
+  // while the card did not look), not on every value update. Returns true
   // when the list was rebuilt, so a caller comparing states knows the set moved.
   _refreshEvccIds(hass) {
     const prefix     = this._getPrefix();
     const stateCount = Object.keys(hass.states).length;
-    if (this._evccIds && this._evccIdsCount === stateCount && this._evccIdsPrefix === prefix) return false;
+    if (this._evccIds && this._evccIdsCount === stateCount && this._evccIdsPrefix === prefix
+        && this._evccIds.every(id => id in hass.states)) return false;
     this._evccIdsCount  = stateCount;
     this._evccIdsPrefix = prefix;
     this._evccIds       = Object.keys(hass.states).filter(id => id.split(".")[1]?.startsWith(prefix));
     return true;
   }
 
-  // Whether the entity or device registry is a new object since the last
-  // update, for a card that reads them to render (the vehicle mode). HA keeps
+  // Whether a registry the card reads is a new object since the last update:
+  // the entity registry, in the vehicle mode the device registry too. HA keeps
   // both objects as they are until the registry itself changes.
   _registriesMoved(hass) {
-    const moved = this._seenRegistries !== undefined
-      && (hass.entities !== this._seenRegistries.entities || hass.devices !== this._seenRegistries.devices);
+    const seen = this._seenRegistries;
     this._seenRegistries = { entities: hass.entities, devices: hass.devices };
-    return moved && this._config.mode === "vehicle";
+    return seen !== undefined && (hass.entities !== seen.entities
+      || (this._config.mode === "vehicle" && hass.devices !== seen.devices));
   }
 
   // True when a hass update can change what the card shows: an entity the last
@@ -594,8 +598,10 @@ export class EvccCard extends HTMLElement {
     // Cache discoverEntities() — only re-run when the set of entity IDs changes (not on value updates)
     const idsForKey = Object.keys(this._hass.states).filter(id => id.split(".")[1]?.startsWith(prefix));
     const evccIdKey = prefix + "|" + idsForKey.sort().join(",");
-    if (evccIdKey !== this._cachedEntityIdKey) {
+    // and the registry it checks them against, which can come after the states.
+    if (evccIdKey !== this._cachedEntityIdKey || this._cachedRegistry !== this._hass.entities) {
       this._cachedEntityIdKey = evccIdKey;
+      this._cachedRegistry    = this._hass.entities;
       this._cachedEntities    = discoverEntities(this._hass, prefix);
     }
     const { loadpoints, site, meters } = this._cachedEntities;

@@ -1792,6 +1792,41 @@ def detach_mid_drag(browser, port, t):
     done(page)
 
 
+def late_registry(browser, port, t):
+    """HA's entity registry arrives after the states, or changes alone."""
+    t.group("instances - the registry comes after the states")
+    for mode in ("priority", "site", "flow", "stats", "loadpoint", "vehicle"):
+        page = new_page(browser, 480, 1400)
+        errors = open_card(page, port, mode=mode, second={"prefix": "evcc_demo_"})
+        got = page.evaluate("""async config => {
+          const c = document.createElement("evcc-card"), h = window.__hass, wait = () => new Promise(r => setTimeout(r, 500));
+          const lps = () => Object.keys(c._cachedEntities?.loadpoints ?? {}).filter(n => n.startsWith("demo_")).length;
+          c.setConfig(config); c.hass = { ...h, entities: null }; document.body.appendChild(c); await wait();
+          const early = lps();
+          let drawn = 0; const now = c._renderNow; c._renderNow = function () { drawn++; return now.call(this); };
+          c.hass = { ...h }; await wait();
+          const late = lps(), renders = drawn;
+          await wait(); await wait(); drawn = 0;            // answers to requests draw as well
+          c.hass = { ...h }; await wait();
+          const out = { early, late, renders, idle: drawn }; c.remove(); return out; }""", mode_config(mode))
+        t.check(got["early"] > 0 and got["late"] == 0 and got["renders"] >= 1 and got["idle"] == 0 and not errors,
+                f"{mode}: the other installation's charge points leave with the registry, the same one again draws nothing", json.dumps(got))
+        done(page)
+
+    t.group("renderkey - an entity renamed while the card did not look")
+    page = new_page(browser, 480, 1200)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    got = page.evaluate("""async () => { const c = window.__card, wait = () => new Promise(r => setTimeout(r, 500));
+      const from = "sensor.evcc_openwb_charge_power", to = "sensor.evcc_neu_charge_power";
+      const push = st => { window.__hass.states = st; c.hass = { ...window.__hass, states: st }; };
+      c._inputFocused = c;                              // held, as with an open dropdown
+      const st = { ...window.__hass.states }; st[to] = { ...st[from], entity_id: to }; delete st[from];
+      push(st); c._inputFocused = null; push({ ...st }); await wait();
+      return { old: c._evccIds.includes(from), now: c._evccIds.includes(to) }; }""")
+    t.check(got == {"old": False, "now": True}, "the same number of entities, another one among them: the list is read again", json.dumps(got))
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7660,7 +7695,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
