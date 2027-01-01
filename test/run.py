@@ -2045,13 +2045,14 @@ def axis_zero(browser, port, t):
     page = new_page(browser, 480, 1200)
     open_card(page, port, mode="forecast")
     got = page.evaluate("""() => { const c = window.__card, out = { minus: [], outside: [], zero: 0 };
-      for (const factor of [100, 1]) for (let lo = -40; lo <= 5; lo++) for (const hi of [.3, 1, 2.5, 7, 19, 33, 80]) {
-        const a = lo / 10 / factor, b = hi / factor, s = c._fcScale([a, b], factor);
+      for (const factor of [100, 1]) for (let lo = -40; lo <= 5; lo++) for (const hi of [-.3, .1, .3, 1, 2.5, 7, 19, 33, 80]) {
+        // in the unit shown, from hundredths of a cent to several steps of ten
+        const a = lo / 50 / factor, b = Math.max(lo / 50, hi) / factor, s = c._fcScale([a, b], factor);
         const txt = s.lines.map(v => (v * factor).toLocaleString("de", { maximumFractionDigits: 2 }));
         if (txt.includes("-0")) out.minus.push([a, b]); if (txt.includes("0")) out.zero++;
         const eps = 1e-9; if (s.lines[0] > Math.min(a, b) + eps || s.lines.at(-1) < Math.max(a, b) - eps || Math.abs(s.lines[0] - s.bot) > eps || Math.abs(s.lines.at(-1) - s.top) > eps) out.outside.push([a, b]); }
       return out; }""")
-    t.check(not got["minus"] and got["zero"] > 300, "no -0 in 644 ranges", f"{len(got['minus'])} {got['minus'][:3]} {got['zero']}")
+    t.check(not got["minus"] and got["zero"] > 300, "no -0 in 828 ranges", f"{len(got['minus'])} {got['minus'][:3]} {got['zero']}")
     t.check(not got["outside"], "the lines span the values, from the base to the top", str(got["outside"][:4]))
     done(page)
 
