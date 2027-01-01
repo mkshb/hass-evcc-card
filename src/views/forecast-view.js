@@ -374,8 +374,10 @@ export const forecastView = {
     const below = st => zoom ? (Math.ceil(vmin / st - 1e-9) - 1) * st : Math.floor(lo / st + 1e-9) * st;
     const step = steps.find(st => (Math.ceil(hi / st - 1e-9) * st - below(st)) / st <= 4) ?? 1000;
     const bot = below(step), top = Math.max(bot + step, Math.ceil(hi / step - 1e-9) * step);
-    const lines = [];
-    for (let v = bot; v <= top + step / 2; v += step) lines.push(v / s.factor);
+    // Counted in steps, as adding them up misses zero by a rounding error,
+    // which reads "-0"; || 0 for a real one.
+    const from = Math.round(bot / step), lines = [];
+    for (let i = from; i * step <= top + step / 2; i++) lines.push(i * step / s.factor || 0);
     return { top: top / s.factor, bot: bot / s.factor, base: zoom ? bot / s.factor : 0, lines, factor: s.factor };
   },
 
