@@ -154,10 +154,12 @@ export const loadpointView = {
     const sec = Math.round(parseFloat(rawState));
     if (isNaN(sec) || sec <= 0) return null;
     this._phaseTargets = this._phaseTargets || {};
-    const cached = this._phaseTargets[entityId];
-    if (!cached || cached.raw !== String(rawState)) {
+    const cached  = this._phaseTargets[entityId];
+    // The same number again is a new countdown once it had been another one.
+    const changed = this._hass.states[entityId]?.last_changed;
+    if (!cached || cached.raw !== String(rawState) || cached.changed !== changed) {
       this._phaseTargets[entityId] = {
-        raw: String(rawState),
+        raw: String(rawState), changed,
         iso: new Date(Date.now() + sec * 1000).toISOString(),
       };
     }
@@ -208,6 +210,9 @@ export const loadpointView = {
             ${flashIcon}
             <span data-countdown-target="${target}" data-countdown-label="${key}">${this._t(key, { val: cd })}</span>
           </div>`);
+      } else if (this._phaseTargets) {
+        // Over: the next one starts anew, also from the same number.
+        delete this._phaseTargets[ents.phase_remaining];
       }
     }
 

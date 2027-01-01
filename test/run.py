@@ -2143,6 +2143,30 @@ def smart_cost_active(browser, port, t):
         done(page)
 
 
+def phase_countdown(browser, port, t):
+    """A second phase switch with the same remaining time as the first."""
+    t.group("loadpoint - a second phase countdown")
+    for name, between in (("the action ended", {"phase_action": "inactive"}), ("the time ran out", {"phase_remaining": "0"})):
+        page = new_page(browser, 480, 1600)
+        start = datetime.datetime.fromisoformat(OPT_TIME)
+        page.clock.set_fixed_time(start)
+        errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+        n = [0]
+        def put(**kw):
+            n[0] += 1
+            page.evaluate("""([vals, stamp]) => { const h = window.__hass, states = { ...h.states };
+              for (const [k, v] of Object.entries(vals)) { const id = "sensor.evcc_openwb_" + k; if (states[id].state !== v) states[id] = { ...states[id], state: v, last_changed: stamp }; }
+              h.states = states; window.__card.hass = { ...h }; window.__card._lastRenderKey = null; window.__card._render(); }""", [kw, f"t{n[0]}"])
+            page.wait_for_timeout(80)
+            return page.evaluate("(() => { const e = window.__card.shadowRoot.querySelector('.lp-action-chip.phase span'); return e ? (Date.parse(e.dataset.countdownTarget) - Date.now()) / 1000 : null; })()")
+        at = lambda s: page.clock.set_fixed_time(start + datetime.timedelta(seconds=s))
+        first = put(phase_action="scale1p", phase_remaining="90"); at(20); later = put()
+        t.check(first == 90 and later == 70, f"{name}: the first counts down through a render", f"{first} {later}")
+        at(60); gone = put(**between); at(100); again = put(phase_action="scale1p", phase_remaining="90")
+        t.check(gone is None and again == 90 and not errors, f"{name}: the second runs its full time", f"{gone} {again}")
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8028,7 +8052,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
