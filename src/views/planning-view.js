@@ -1,4 +1,4 @@
-import { discoverEntities, discoverVehicles } from "../core/entity-discovery.js";
+import { discoverVehicles } from "../core/entity-discovery.js";
 import { repeatPlanFilter, HA_EVCC_MIN_VERSION } from "../core/constants.js";
 import { stateVal, isOn, unitStr } from "../utils/state.js";
 import { evccDate, fmtDuration, fmtNum, fmtPrice, priceScale, wallTimeIn } from "../utils/format.js";

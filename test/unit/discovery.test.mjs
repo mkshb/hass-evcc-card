@@ -3,7 +3,7 @@
 // one, so this exercises the grouping directly, with a hand-built registry.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { detectIntegration, detectPrefix, featureKeyOf, locateEntity, installedPrefixes, selectLoadpoints, discoverEntities, disabledCardEntities, cardDisabledEntities } from "../../src/core/entity-discovery.js";
+import { detectIntegration, featureKeyOf, locateEntity, installedPrefixes, selectLoadpoints, discoverEntities, disabledCardEntities, cardDisabledEntities } from "../../src/core/entity-discovery.js";
 import { loadpointFilter, loadpointOption } from "../../src/core/constants.js";
 
 // A site entity carries the prefix (pv_power is a site feature, no loadpoint).
@@ -117,11 +117,6 @@ test("an entry whose entities carry no config_entry_id still yields a prefix", a
   const got = await detectIntegration(hassWith(orphan));
   assert.equal(got.prefix, "evcc_");
   assert.equal(got.entryId, null);
-});
-
-test("detectPrefix stays a thin wrapper returning only the prefix", async () => {
-  assert.equal(await detectPrefix(hassWith(entry("myevcc_", "A"))), "myevcc_");
-  assert.equal(await detectPrefix(hassWith([])), "evcc_");
 });
 
 // --- featureKeyOf ------------------------------------------------------------

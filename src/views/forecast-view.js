@@ -648,7 +648,7 @@ export const forecastView = {
   _fcSlotAt(el, clientX) {
     const last = this._fcLast;
     if (!last) return null;
-    const { m, page, g: { W, ML, CW } } = last;
+    const { page, g: { W, ML, CW } } = last;
     const r = el.getBoundingClientRect();
     if (!r.width) return null;
     const vx = (clientX - r.left) / r.width * W;

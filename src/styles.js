@@ -76,10 +76,6 @@ function sharedStyleSheet() {
 
 // Attached to EvccCard.prototype.
 export const styles = {
-  _styles() {
-    return CSS;
-  },
-
   // Adopts the shared sheet on this card's shadow root, once, and returns the
   // markup _render() has to inline: nothing when the sheet is adopted, the
   // <style> element as before when constructed sheets are not supported.

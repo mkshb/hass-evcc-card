@@ -38,7 +38,6 @@ export const siteView = {
 
     const totalIn  = Math.max(pvPow + battDischPow + bezugPow, 0.001);
 
-    const pvPct      = Math.round(pvPow      / totalIn * 100);
     const battDPct   = Math.round(battDischPow / totalIn * 100);
     const gridInPct  = Math.round(bezugPow   / totalIn * 100);
 
@@ -57,7 +56,6 @@ export const siteView = {
     const fmt     = v => v < 10 ? v.toFixed(1) : Math.round(v).toString();
     const useWatt = Math.max(totalIn, totalOut) < 1;
     const fmtPow  = v => useWatt ? `${Math.round(v * 1000)} W` : `${fmt(v)} kW`;
-    const fmtKw   = v => `${fmt(v)} kW`;
     const fmtKwh  = v => v === null || !Number.isFinite(v) ? "–" : `${fmt(v)} kWh`;
 
     // Lifetime meter readings; kwh() yields null for a missing entity and the
@@ -69,10 +67,6 @@ export const siteView = {
     const battCKwh   = kwh(site.battery_return_energy);
     const battDKwh   = kwh(site.battery_energy);
 
-    const hasBatt   = site.battery_power && (battDischPow > 0.05 || battChargePow > 0.05);
-    const hasGrid   = bezugPow > 0.05 || feedinPow > 0.05;
-    const hasPV     = pvPow > 0.05;
-    const hasCharge = chargePow > 0.05;
 
     const segments = [
       { cls: "seg-pv",         pct: pvSelfPct,    label: fmtPow(pvSelfPow),    color: "var(--evcc-green)",  show: pvSelfPow > 0.05 },
@@ -89,24 +83,12 @@ export const siteView = {
       if (segments.length) segments[segments.length - 1].pct += diff;
     }
 
-    const topLabels = [
-      hasPV         ? { icon: "☀️",  val: fmtKw(pvPow),        pct: pvPct / 2 } : null,
-      battDischPow > 0.05 ? { icon: "🔋↑", val: fmtKw(battDischPow), pct: pvPct + battDPct / 2 } : null,
-      bezugPow > 0.05     ? { icon: "⚡↓", val: fmtKw(bezugPow),     pct: pvPct + battDPct + gridInPct / 2 } : null,
-    ].filter(Boolean);
-
     const bottomSegs = [
       { icon: "🏠",  val: fmtPow(houseOnlyPow), pct: homePct,   show: houseOnlyPow > 0.05 },
-      { icon: "🔌",  val: fmtPow(chargePow),     pct: chargePct, show: hasCharge },
+      { icon: "🔌",  val: fmtPow(chargePow),     pct: chargePct, show: chargePow > 0.05 },
       { icon: "🔋",  val: fmtPow(battChargePow), pct: battCPct,  show: battChargePow > 0.05 },
       { icon: "🗼",  val: fmtPow(feedinPow),     pct: feedinPct, show: feedinPow > 0.05 },
     ].filter(s => s.show);
-
-    let cumPct = 0;
-    bottomSegs.forEach(s => {
-      s.midPct = cumPct + s.pct / 2;
-      cumPct += s.pct;
-    });
 
     const SVG_W        = 1000;
     const LABEL_W      = 60;
@@ -122,10 +104,6 @@ export const siteView = {
 
     const TOP_TIP_Y    = BAR_Y - BRACE_TOP_H + 10;
     const BOT_TIP_Y    = BAR_Y + BAR_H + BRACE_BOT_H - 10;
-
-    const COL_BRACE    = "currentColor";
-    const COL_TEXT     = "currentColor";
-    const COL_LABEL    = "currentColor";
 
     const BRACE_R = 14;
     const BRACE_GAP = 8;

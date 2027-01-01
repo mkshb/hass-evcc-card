@@ -50,7 +50,6 @@ export const loadpointView = {
         ${this._renderPowerRow(ents, charging)}
         ${this._renderSliders(ents)}
         ${this._renderCurrentBlock(ents, lpName)}
-        ${this._renderToggles(ents)}
         ${noPlan ? "" : this._renderPlanBlock(lpName, ents, false, { vehicleSelect: false })}
         ${this._renderSessionInfo(ents, charging)}
       </div>
@@ -96,7 +95,6 @@ export const loadpointView = {
       `<div class="compact-panel" ${activeTab !== 1 ? 'hidden' : ''}>
         ${this._renderSliders(ents)}
         ${this._renderCurrentBlock(ents, lpName)}
-        ${this._renderToggles(ents)}
       </div>`,
       `<div class="compact-panel" ${activeTab !== 2 ? 'hidden' : ''}>
         ${noPlan ? "" : this._renderPlanBlock(lpName, ents, false, { vehicleSelect: false })}
@@ -663,13 +661,6 @@ export const loadpointView = {
     const hasAny = ents.session_energy || ents.session_price || ents.session_price_per_kwh || ents.session_co2_per_kwh || ents.session_solar_percentage;
     if (!hasAny) return "";
 
-    const fmtVal = (entityId, decimals = 2) => {
-      const v = parseFloat(stateVal(this._hass, entityId));
-      if (isNaN(v)) return "—";
-      const unit = unitStr(this._hass, entityId);
-      return `${v.toFixed(decimals)}${unit ? " " + escHtml(unit) : ""}`;
-    };
-
     const energy      = ents.session_energy          ? (() => { const v = kwhVal(this._hass, ents.session_energy); return v === null ? "—" : `${v.toFixed(2)} kWh`; })() : null;
     const price       = ents.session_price           ? (() => { const v = parseFloat(stateVal(this._hass, ents.session_price)); const u = unitStr(this._hass, ents.session_price) || "€"; return isNaN(v) ? "—" : `${v.toFixed(2)} ${escHtml(u)}`; })() : null;
     const fmtPerKwh = (entityId, decimals) => {
@@ -708,29 +699,6 @@ export const loadpointView = {
     const a = this._hass?.states[probe]?.attributes;
     if (!a) return false;
     return a.device_class === "temperature" || a.unit_of_measurement === "°C";
-  },
-
-  _renderToggles(ents) {
-    const TOGGLE_FEATURES = [];
-    const rows = TOGGLE_FEATURES
-      .filter(({ key }) => ents[key])
-      .map(({ key, label }) => {
-        const entityId = ents[key];
-        const on       = isOn(this._hass, entityId);
-        const domain   = entityId.split(".")[0];
-        return `
-          <div class="toggle-row">
-            <span>${label}</span>
-            <button class="toggle ${on ? "on" : ""}"
-                    data-entity="${entityId}"
-                    data-domain="${domain}"
-                    data-on="${on}">
-              ${on ? this._t("toggleOn") : this._t("toggleOff")}
-            </button>
-          </div>
-        `;
-      });
-    return rows.length ? `<div class="toggles">${rows.join("")}</div>` : "";
   },
 
   _renderEmpty(allLoadpoints = {}) {

@@ -152,11 +152,6 @@ export function cardDisabledEntities(hass, disabled, prefix = "evcc_", config = 
   return [];
 }
 
-// Backwards-compatible thin wrapper: the editor only needs the prefix.
-export async function detectPrefix(hass) {
-  return (await detectIntegration(hass)).prefix;
-}
-
 // Resolve an entity id back to the ha-evcc feature key it was discovered under,
 // i.e. its FEATURES suffix. Config that is keyed by feature (`slider_steps`)
 // has to match against this instead of against the tail of the entity id: a

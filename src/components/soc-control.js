@@ -1,4 +1,4 @@
-import { HIDEABLE_SETTINGS, loadpointOption } from "../core/constants.js";
+import { loadpointOption } from "../core/constants.js";
 import { featureKeyOf } from "../core/entity-discovery.js";
 import { stateVal, attr, displayUnit, unitStr, isOn, isLive } from "../utils/state.js";
 import { stepDecimals, fmtNum, fmtPrice, priceCurrency, priceScale } from "../utils/format.js";
