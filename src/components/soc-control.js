@@ -110,9 +110,7 @@ export const socControl = {
             const unit      = attr(this._hass, ents.smart_cost_limit, "unit_of_measurement") ?? "";
             const isCo2     = unit === "g/kWh";
             const label     = isCo2 ? this._t("smartCostLimitCo2") : this._t("smartCostLimitPrice");
-            const scTariffId = isCo2 ? `sensor.${this._getPrefix()}tariff_co2` : `sensor.${this._getPrefix()}tariff_grid`;
-            const scTariff   = parseFloat(this._hass.states[scTariffId]?.state ?? "NaN");
-            const active     = !isNaN(scTariff) && scTariff <= parseFloat(stateVal(this._hass, ents.smart_cost_limit) || 0);
+            const active    = this._smartCostActive(ents);
             const clearId    = this._limitClear(ents.smart_cost_limit);
             return `<div class="smart-cost-section" data-lp-smart-cost-section="${escAttr(lpName)}">` +
               this._sliderRow(ents.smart_cost_limit, label, null, false, this._t("battNoLimit")) +

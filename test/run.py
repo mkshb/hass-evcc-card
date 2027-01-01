@@ -2130,6 +2130,19 @@ def pv_total(browser, port, t):
         done(page)
 
 
+def smart_cost_active(browser, port, t):
+    """evcc compares the limit with its planner tariff, not with the grid tariff."""
+    t.group("loadpoint - smart cost limit active")
+    for limit, on, tariff, want in (("0.25", "on", "0.40", True), ("0.25", "off", "0.10", False), ("0.25", "unavailable", "0.10", False),
+                                    ("unknown", "on", "-0.05", False), ("-0.02", "on", "0.20", True)):
+        page = new_page(browser, 480, 2000)
+        errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"}, set={"number.evcc_openwb_smart_cost_limit": limit,
+                           "binary_sensor.evcc_openwb_smart_cost_active": on, "sensor.evcc_tariff_grid": tariff})
+        got = page.evaluate("""() => { const r = window.__card.shadowRoot; return [r.querySelector('.smart-cost-chip')?.classList.contains('active') ?? null, !!r.querySelector('[data-lp-smart-cost-section] .smart-active-hint')]; }""")
+        t.check(got == [None if limit == "unknown" else want, want] and not errors, f"limit {limit}, evcc says {on}, grid tariff {tariff}: {'active' if want else 'not active'}", str(got))
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8015,7 +8028,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
