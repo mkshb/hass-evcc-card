@@ -1,23 +1,14 @@
 import { _discoverDeviceSources } from "../core/entity-discovery.js";
-import { stateVal, attr, unitStr, numVal } from "../utils/state.js";
+import { stateVal, attr, unitStr, numVal, kwVal, kwhVal } from "../utils/state.js";
 import { escHtml } from "../utils/html.js";
 
 // Site mode. Methods are mixed into EvccCard.prototype.
 export const siteView = {
   _renderSiteBlock(site, loadpoints = {}) {
-    const kw = id => {
-      if (!id) return 0;
-      const raw  = parseFloat(stateVal(this._hass, id)) || 0;
-      const unit = unitStr(this._hass, id);
-      return unit === "kW" ? raw : raw / 1000;
-    };
+    const kw = id => kwVal(this._hass, id) ?? 0;
     // A counter reading: null without the entity (its row stays hidden), NaN
     // while it has no number (unavailable), which reads as a dash, not 0 kWh.
-    const kwh = id => {
-      if (!id) return null;
-      const v = parseFloat(stateVal(this._hass, id));
-      return Number.isFinite(v) ? v : NaN;
-    };
+    const kwh = id => id ? kwhVal(this._hass, id) ?? NaN : null;
 
     const nameFromEntity = (entityId) => entityId ? (attr(this._hass, entityId, "title") ?? null) : null;
     const pvSources = this._liveSources(site, "pv", "power", "energy").map(s => ({
@@ -361,12 +352,7 @@ export const siteView = {
   // the side the power flows (import and discharge in, export and charge out,
   // idle in), so their move between the sections leaves the height as it is.
   _renderSiteInOut(site, loadpoints = {}) {
-    const kw = id => {
-      if (!id) return 0;
-      const raw  = parseFloat(stateVal(this._hass, id)) || 0;
-      const unit = unitStr(this._hass, id);
-      return unit === "kW" ? raw : raw / 1000;
-    };
+    const kw = id => kwVal(this._hass, id) ?? 0;
     const ON = 0.05;
     const nameFromEntity = (entityId) => entityId ? (attr(this._hass, entityId, "title") ?? null) : null;
     const pvSources = this._liveSources(site, "pv", "power").map(s => ({

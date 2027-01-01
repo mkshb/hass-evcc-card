@@ -1,4 +1,4 @@
-import { stateVal, attr, isOn, isLive, numVal } from "../utils/state.js";
+import { stateVal, attr, isOn, isLive, numVal, kwVal, kwhVal } from "../utils/state.js";
 import { escHtml, escAttr } from "../utils/html.js";
 import { evccDate, fmtPrice } from "../utils/format.js";
 import { AXIS_FONT } from "../components/chart-px.js";
@@ -135,8 +135,8 @@ export const batteryView = {
       const soc   = socId ? parseFloat(stateVal(this._hass, socId)) : NaN;
       if (isNaN(soc)) continue;
       const pId   = site[`battery_${i}_power`];
-      const power = pId ? parseFloat(stateVal(this._hass, pId)) : NaN;
-      out.push({ index: i, socId, powerId: pId, soc, power: isNaN(power) ? null : power, suggestion: this._battSuggestion(socId) });
+      const power = kwVal(this._hass, pId);
+      out.push({ index: i, socId, powerId: pId, soc, power, suggestion: this._battSuggestion(socId) });
     }
     return out;
   },
@@ -155,11 +155,11 @@ export const batteryView = {
     return Number(v).toLocaleString(this._hass?.language || "en", { maximumFractionDigits: d });
   },
 
-  // evcc's power sign: positive discharges, negative charges.
+  // A power in kW. evcc's power sign: positive discharges, negative charges.
   _battPowerText(power) {
     if (power == null) return "";
-    if (Math.abs(power) < 50) return this._t("battIdle");
-    const kw = `${this._battNum(Math.abs(power) / 1000)} kW`;
+    if (Math.abs(power) < 0.05) return this._t("battIdle");
+    const kw = `${this._battNum(Math.abs(power))} kW`;
     return power > 0 ? this._t("battDischarging", { power: kw }) : this._t("battCharging", { power: kw });
   },
 
@@ -172,15 +172,15 @@ export const batteryView = {
     // a dash instead of an empty battery at 0 %.
     const socRaw  = numVal(this._hass, site.battery_soc);
     const soc     = socRaw ?? 0;
-    const power   = site.battery_power ? parseFloat(stateVal(this._hass, site.battery_power)) : NaN;
-    const cap     = site.battery_capacity ? parseFloat(stateVal(this._hass, site.battery_capacity)) : NaN;
+    const power   = kwVal(this._hass, site.battery_power);
+    const cap     = kwhVal(this._hass, site.battery_capacity);
     const devices = this._battDevices(site);
     const color   = socRaw === null ? "var(--secondary-text-color)" : this._battSocColor(soc);
 
     const energy = cap > 0 && socRaw !== null
       ? `<div class="batt-stat"${moreInfo(site.battery_capacity)}><span class="batt-stat-label">${this._t("battEnergy")}</span><span class="batt-stat-val">${this._t("battOfTotal", { val: this._battNum(soc / 100 * cap), total: `${this._battNum(cap)} kWh` })}</span></div>`
       : "";
-    const powerHtml = !isNaN(power)
+    const powerHtml = power !== null
       ? `<div class="batt-stat"${moreInfo(site.battery_power)}><span class="batt-stat-label">${this._t("battPower")}</span><span class="batt-stat-val">${this._battPowerText(power)}</span></div>`
       : "";
 

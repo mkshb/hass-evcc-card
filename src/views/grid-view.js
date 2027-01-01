@@ -1,15 +1,10 @@
-import { stateVal, attr, unitStr, numVal } from "../utils/state.js";
+import { attr, unitStr, numVal, kwVal } from "../utils/state.js";
 import { escHtml } from "../utils/html.js";
 
 // Grid mode. Methods are mixed into EvccCard.prototype.
 export const gridView = {
   _renderSiteBlock2(site, loadpoints = {}) {
-    const kw = id => {
-      if (!id) return 0;
-      const raw  = parseFloat(stateVal(this._hass, id)) || 0;
-      const unit = unitStr(this._hass, id);
-      return unit === "kW" ? raw : raw / 1000;
-    };
+    const kw = id => kwVal(this._hass, id) ?? 0;
 
     const pvSources = this._liveSources(site, "pv", "power");
 

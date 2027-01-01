@@ -2,7 +2,7 @@ import { discoverVehicles, selectVehicle } from "../core/entity-discovery.js";
 import { classifyVehicleDevice, resolveVehicleDevice, evccVehicleTitle, vehicleDeviceState,
          vehicleOverride, hasVehicleDeviceData } from "../core/vehicle-device.js";
 import { VEHICLE_FEATURES, isVehicleImageUrl, isMediaSourceId, vehicleSlug } from "../core/constants.js";
-import { stateVal, unitStr, isOn } from "../utils/state.js";
+import { stateVal, unitStr, isOn, kwhVal } from "../utils/state.js";
 import { fmtClock, durationSeconds, socFillGradient, socTrackBg, fmtRemainingDuration } from "../utils/format.js";
 import { escHtml, escAttr } from "../utils/html.js";
 
@@ -609,7 +609,7 @@ export const vehicleView = {
       const v = parseFloat(stateVal(this._hass, entityId));
       return isNaN(v) ? null : v;
     };
-    const energy   = num(vehicle.sessions_energy);
+    const energy   = kwhVal(this._hass, vehicle.sessions_energy);
     const cost     = num(vehicle.sessions_cost);
     const rawDuration = num(vehicle.sessions_duration);
     const duration = rawDuration === null ? null : durationSeconds(rawDuration, unitStr(this._hass, vehicle.sessions_duration));

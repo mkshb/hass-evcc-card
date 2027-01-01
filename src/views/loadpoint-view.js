@@ -1,6 +1,6 @@
 import { SMART_MODE_ICON, CHARGE_MODES, loadpointOption } from "../core/constants.js";
 import { isLoadpointDisabled } from "../core/entity-discovery.js";
-import { stateVal, attr, unitStr, isOn, numVal } from "../utils/state.js";
+import { stateVal, attr, unitStr, isOn, numVal, kwhVal } from "../utils/state.js";
 import { fmtNum, fmtPrice, priceCurrency, fmtClock, fmtDuration, fmtRemainingDuration, evccDate, fmtCountdownFromISO, fmtCountdownFromTimestamp, socFillGradient, socTrackBg } from "../utils/format.js";
 import { escHtml, escAttr } from "../utils/html.js";
 
@@ -509,7 +509,7 @@ export const loadpointView = {
     // without one draws no marker.
     const rangeV = socBased && ents.vehicle_range ? numVal(this._hass, ents.vehicle_range) : null;
     const range  = socBased && ents.vehicle_range ? (rangeV === null ? "–" : Math.round(rangeV)) : null;
-    const kwh     = id => { const v = id ? parseFloat(stateVal(this._hass, id)) : NaN; return v > 0 ? v : 0; };
+    const kwh     = id => Math.max(0, kwhVal(this._hass, id) ?? 0);
     const charged = socBased ? null : kwh(ents.charged_energy || ents.session_energy);
     const energyLimit = kwh(ents.limit_energy);
     const energyMax   = Math.max(kwh(ents.plan_energy), energyLimit, charged ?? 0);
@@ -654,7 +654,7 @@ export const loadpointView = {
       return `${v.toFixed(decimals)}${unit ? " " + escHtml(unit) : ""}`;
     };
 
-    const energy      = ents.session_energy          ? (() => { const v = parseFloat(stateVal(this._hass, ents.session_energy)); return isNaN(v) ? "—" : `${v.toFixed(2)} kWh`; })() : null;
+    const energy      = ents.session_energy          ? (() => { const v = kwhVal(this._hass, ents.session_energy); return v === null ? "—" : `${v.toFixed(2)} kWh`; })() : null;
     const price       = ents.session_price           ? (() => { const v = parseFloat(stateVal(this._hass, ents.session_price)); const u = unitStr(this._hass, ents.session_price) || "€"; return isNaN(v) ? "—" : `${v.toFixed(2)} ${escHtml(u)}`; })() : null;
     const fmtPerKwh = (entityId, decimals) => {
       const v = parseFloat(stateVal(this._hass, entityId));

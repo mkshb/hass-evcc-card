@@ -2056,6 +2056,32 @@ def axis_zero(browser, port, t):
     done(page)
 
 
+def units(browser, port, t):
+    """Home Assistant lets the user pick the unit of a power or an energy."""
+    t.group("render - powers and energies in another unit")
+    cases = (("site", {}), ("flow", {}), ("grid", {}), ("battery", {}), ("loadpoint", {"loadpoint": "openwb"}), ("vehicle", {"vehicle": "ex30"}))
+    for mode, cfg in cases:
+        seen = {}
+        for name, scale in (("as reported", None), ("kW and MWh", {"W": ["kW", 1e-3], "kWh": ["MWh", 1e-3], "kW": ["W", 1e3]}), ("MW and Wh", {"W": ["MW", 1e-6], "kWh": ["Wh", 1e3], "kW": ["MW", 1e-3]})):
+            page = new_page(browser, 480, 2400)
+            errors = open_card(page, port, config={"mode": mode, **cfg}, battery_ext=mode == "battery", vehicle_device=mode == "vehicle",
+                               set={"sensor.evcc_openwb_session_energy": "2.8", "sensor.evcc_openwb_charged_energy": "2.8"})
+            page.evaluate("""scale => { const h = window.__hass, states = { ...h.states };
+              if (scale) for (const [id, s] of Object.entries(states)) { const to = scale[s.attributes?.unit_of_measurement];
+                if (!id.startsWith("sensor.evcc_") || !to || isNaN(parseFloat(s.state)) || /_charge_power$/.test(id)) continue;
+                states[id] = { ...s, state: String(parseFloat(s.state) * to[1]), attributes: { ...s.attributes, unit_of_measurement: to[0] } }; }
+              h.states = states; window.__card.hass = { ...h }; window.__card._lastRenderKey = null; window.__card._render(); }""", scale)
+            settle(page)
+            # A charging power shows its own unit in the loadpoint, so it stays as it is.
+            seen[name] = page.evaluate("window.__card.shadowRoot.querySelector('ha-card').innerText.replace(/\\s+/g, ' ')")
+            t.check(not errors, f"{mode}, {name}: renders", "; ".join(errors)[:200])
+            done(page)
+        want = seen["as reported"]
+        for name in ("kW and MWh", "MW and Wh"):
+            diff = [(a, b) for a, b in zip(want.split(), seen[name].split()) if a != b][:6]
+            t.check(seen[name] == want and re.search(r"[1-9]", want), f"{mode}: {name} read the same", str(diff))
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7941,7 +7967,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
