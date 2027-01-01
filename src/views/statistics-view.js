@@ -358,11 +358,14 @@ export const statisticsView = {
     const W = 400, H = 120, ML = 26, MR = 4, MT = 12, MB = 18, CW = W - ML - MR, CH = H - MT - MB;
     const n = buckets.length || 1;
     const slot = CW / n, gap = Math.min(4, slot * 0.25), bw = slot - gap;
-    const maxVal = Math.max(...buckets.map(b => b.total || 0), 0.1);
-    const rawStep = maxVal / 3, stepBase = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 0.001)))), stepF = rawStep / stepBase;
+    // Below zero only where a bar is: costs at negative prices.
+    const minVal = Math.min(...buckets.map(b => b.total || 0), 0);
+    const maxVal = Math.max(...buckets.map(b => b.total || 0), minVal < 0 ? 0 : 0.1);
+    const rawStep = (maxVal - minVal) / 3, stepBase = Math.pow(10, Math.floor(Math.log10(Math.max(rawStep, 0.001)))), stepF = rawStep / stepBase;
     const tickStep = (stepF <= 1 ? 1 : stepF <= 2 ? 2 : stepF <= 5 ? 5 : 10) * stepBase;
     const numTicks = Math.ceil(maxVal / tickStep), niceMax = tickStep * numTicks;
-    const y = v => MT + CH - v / niceMax * CH;
+    const numBelow = Math.ceil(-minVal / tickStep) || 0, niceMin = -tickStep * numBelow;
+    const y = v => MT + CH - (v - niceMin) / (niceMax - niceMin) * CH;
     const txt = (x, yy, anchor, s) => `<text x="${x}" y="${yy}" text-anchor="${anchor}" font-size="7" fill="var(--secondary-text-color,#888)">${s}</text>`;
     // A step below 1 (0.5, 0.2, 0.05 ...) needs as many decimals as it has,
     // or its lines would read the same; in the decimal mark of the language.
@@ -370,7 +373,7 @@ export const statisticsView = {
     const tickLabel = val => decimals === 0 ? Math.round(val)
       : val.toLocaleString(this._statsLang(), { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
     let grid = "";
-    for (let i = 0; i <= numTicks; i++) {
+    for (let i = -numBelow || 0; i <= numTicks; i++) {
       const val = i * tickStep;
       grid += `<line x1="${ML}" x2="${W - MR}" y1="${y(val)}" y2="${y(val)}" stroke="var(--divider-color,#444)" stroke-width="0.5"/>`
             + txt(ML - 4, y(val) + 3, "end", tickLabel(val));
@@ -380,7 +383,9 @@ export const statisticsView = {
       const x0 = ML + i * slot + gap / 2, cx = x0 + bw / 2;
       let acc = 0, bottom = y(0), segs = "";
       for (const s of series) {
-        const val = b.seg[s.key] || 0; if (val <= 0) continue;
+        const val = b.seg[s.key] || 0;
+        if (val < 0) segs += `<rect x="${x0.toFixed(1)}" y="${y(0).toFixed(1)}" width="${bw.toFixed(1)}" height="${(y(val) - y(0)).toFixed(1)}" fill="${s.color}"/>`;
+        if (val <= 0) continue;
         acc += val;
         const top = y(acc);
         segs += `<rect x="${x0.toFixed(1)}" y="${top.toFixed(1)}" width="${bw.toFixed(1)}" height="${(bottom - top).toFixed(1)}" fill="${s.color}"/>`;
@@ -835,7 +840,7 @@ export const statisticsView = {
         if (bar.dataset.idx == null || !this._statsChartData) { tooltip.hidden = true; return; }
         const { buckets, series, metric, currency } = this._statsChartData;
         const b = buckets[+bar.dataset.idx];
-        if (!b || !(b.total > 0)) { tooltip.hidden = true; return; }
+        if (!b || !b.total) { tooltip.hidden = true; return; }
         const mf = this._metricFmt(metric, currency);
         const row = (s, v) => `<div class="ectt-row">${dot(s.color)}<span class="ectt-name">${escHtml(s.label)}</span><span class="ectt-val">${mf.fmt(v)} ${mf.unit}</span></div>`;
         // A single series is the total already: one row, no summary line.
