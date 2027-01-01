@@ -811,6 +811,14 @@ export const planningView = {
     this._lastRenderKey = null;
   },
 
+  // Puts an outcome (`error`, `badge`) into the plan block. The answer can come
+  // after Lovelace took the card off the page: it renders on its return.
+  _planSay(lpName, fields) {
+    if (this._planState[lpName]) Object.assign(this._planState[lpName], fields);
+    this._lastRenderKey = null;
+    this._render();
+  },
+
   // Listeners of the charge plan block: precondition, target slider with its
   // direct input, time, vehicle, save and delete. Called by _attachListeners()
   // after every render.
@@ -937,15 +945,9 @@ export const planningView = {
         // Error and badge are plan state the template renders (see the badge
         // in _renderPlanBlock); the error stands until the time or the target
         // changes, the plan is saved or deleted here, or another vehicle
-        // comes. A change made in evcc does not end it. The answer can come
-        // after Lovelace took the card off the page: it renders on its return.
-        const show = (fields) => {
-          if (this._planState[lpName]) Object.assign(this._planState[lpName], fields);
-          this._lastRenderKey = null;
-          if (this.isConnected) this._render();
-        };
-        const showError   = (msg) => show({ error: msg });
-        const showSuccess = () => show({ error: null, badge: this._planBadgeHeld(lpName, "planned") });
+        // comes. A change made in evcc does not end it.
+        const showError   = (msg) => this._planSay(lpName, { error: msg });
+        const showSuccess = () => this._planSay(lpName, { error: null, badge: this._planBadgeHeld(lpName, "planned") });
 
         const vehicleDbId = (state.vehicle && state.vehicle !== "null") ? state.vehicle : null;
         // The input runs on the browser's clock, ha-evcc reads the date on
@@ -985,17 +987,21 @@ export const planningView = {
         const resetBadge  = () => {
           if (this._planState[lpName]) Object.assign(this._planState[lpName], { error: null, badge: this._planBadgeHeld(lpName, "none") });
         };
+        const failed = (e) => {
+          console.warn("[evcc-card] delete plan:", e);
+          this._planSay(lpName, { error: `❌ ${e?.message || JSON.stringify(e) || "Unknown error"}` });
+        };
         if (vehicleDbId) {
           this._deleteVehiclePlan(vehicleDbId)
             .then(() => { resetBadge(); this._planReset({ lpName, energy: null, cleared: true }); })
-            .catch(e => console.warn("[evcc-card] delete plan:", e));
+            .catch(failed);
         } else {
           // Deleting works without a kWh target, it only needs the evcc index.
           const lpIdx = this._lpIndex(lpName);
-          if (lpIdx == null) { console.warn("[evcc-card] delete plan: no loadpoint index for", lpName); return; }
+          if (lpIdx == null) { this._planSay(lpName, { error: `❌ ${this._t("planNoTarget")}` }); return; }
           this._deleteLoadpointPlan(lpIdx)
             .then(() => { resetBadge(); this._planReset({ lpName, energy: null, cleared: true }); })
-            .catch(e => console.warn("[evcc-card] delete plan:", e));
+            .catch(failed);
         }
       });
     });

@@ -2273,6 +2273,32 @@ def chart_touch(browser, port, t):
     ctx.close()
 
 
+def plan_delete(browser, port, t):
+    """A delete evcc or ha-evcc refuses has to be seen where it was asked for."""
+    PLAN = {"sensor.evcc_openwb_effective_plan_time": "2026-09-19T08:00:00+00:00", "sensor.evcc_openwb_effective_plan_soc": "70",
+            "sensor.evcc_openwb_vehicle_plans_time": "2026-09-19T08:00:00+00:00"}
+    t.group("plan - a delete that fails")
+    for kind in ("vehicle", "loadpoint", "no index"):
+        page = new_page(browser, 480, 1600)
+        open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"}, set=PLAN)
+        page.evaluate("""kind => { const c = window.__card; window.__refuse = true;
+          if (kind !== "vehicle") { const r = c._renderPlanBlock; c._renderPlanBlock = function (...a) { const h = r.apply(this, a); this._planState.openwb.vehicle = null; return h; }; c._render(); }
+          if (kind === "no index") c._lpIndexMap = {};
+          for (const name of ["_deleteVehiclePlan", "_deleteLoadpointPlan"]) { const own = c[name];
+            c[name] = function (...a) { return window.__refuse ? Promise.reject(new Error("evcc says no")) : own.apply(this, a); }; } }""", kind)
+        text  = lambda sel: page.evaluate("s => window.__card.shadowRoot.querySelector(s)?.textContent.trim() ?? null", sel)
+        before = [text(".plan-badge"), text("button.plan-soc-val")]
+        page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(100)
+        err = text(".plan-error") or ""
+        want = "evcc says no" if kind != "no index" else "zuordnen"
+        t.check(want in err and [text(".plan-badge"), text("button.plan-soc-val")] == before, f"{kind}: the block says it, the plan stays", f"{err!r} {before}")
+        if kind == "vehicle":
+            page.evaluate("window.__refuse = false")
+            page.locator(in_card("button.plan-btn.delete")).click(); page.wait_for_timeout(200)
+            t.check(text(".plan-error") is None and svc(page)[-1]["service"] == "del_vehicle_plan", "the next one works and the note is gone", str(text(".plan-error")))
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8158,7 +8184,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
