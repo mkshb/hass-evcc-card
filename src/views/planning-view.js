@@ -898,6 +898,10 @@ export const planningView = {
     this._fresh("input.plan-time-input").forEach(input => {
       input.addEventListener("change", () => {
         const lpName = input.dataset.lp;
+        // One segment emptied to be typed anew: the field has no value then, but
+        // still shows the others. The render must not write the missing value
+        // back, which would empty them too, so it counts as rendered (morph.js).
+        if (input.validity?.badInput) input.__evccRendered = "";
         if (this._planState[lpName]) Object.assign(this._planState[lpName], { time: input.value, dirty: true, error: null });
         // The debounce first, so the render below finds it pending and asks
         // for no preview of its own; the note and the locked button follow

@@ -1873,6 +1873,37 @@ def chart_first_width(browser, port, t):
             done(page)
 
 
+def time_segments(browser, port, t):
+    """The departure time with one segment emptied has no value, but still shows the rest."""
+    t.group("plan - one segment of the departure time emptied")
+    if t.browser != "chromium":
+        t.ok("segments are typed in Chromium only", "WebKit on Linux has a plain text field"); return
+    for after in ("stay", "render", "leave"):
+        page = new_page(browser, 480, 1400)
+        errors = open_card(page, port, config={"mode": "plan", "loadpoint": "openwb"})
+        page.evaluate("window.__alerts = []; window.alert = m => window.__alerts.push(m); null")
+        field = page.locator(in_card("input.plan-time-input"))
+        field.fill("2026-09-20T07:30"); page.wait_for_timeout(700)
+        field.click(position={"x": 12, "y": 10})                    # the first segment, the month here
+        page.keyboard.press("Backspace"); page.wait_for_timeout(100)
+        state = lambda: page.evaluate("window.__card._planState.openwb.time")
+        t.check(field.input_value() == "" and state() == "" and field.evaluate("i => i.validity.badInput"),
+                f"{after}: without the month there is no time, and the field still shows the rest", f"{state()!r}")
+        if after == "render": page.evaluate("window.__card._inputFocused = null; window.__card._render()")
+        if after == "leave":
+            page.keyboard.press("Tab"); page.keyboard.press("Tab"); page.keyboard.press("Tab"); page.keyboard.press("Tab"); page.keyboard.press("Tab")
+            page.evaluate("window.__card.shadowRoot.activeElement?.blur()"); page.wait_for_timeout(100)
+            t.check(field.evaluate("i => i.validity.badInput"), "leave: still so after the field was left", "")
+            page.locator(in_card("button.plan-btn.save")).click(); page.wait_for_timeout(100)
+            t.check(page.evaluate("window.__alerts.length") == 1 and not svc(page), "leave: saving asks for a time and writes nothing", page.evaluate("JSON.stringify([window.__alerts, window.__card._planState.openwb])") + json.dumps(svc(page)))
+            field.click(position={"x": 12, "y": 10})
+        page.keyboard.type("10"); page.wait_for_timeout(100)
+        t.check(field.input_value() == "2026-10-20T07:30" and state() == "2026-10-20T07:30",
+                f"{after}: typed anew it is complete, the other segments stayed", f"{field.input_value()!r} {state()!r}")
+        t.check(not errors, f"{after}: no console errors", "; ".join(errors)[:200])
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7758,7 +7789,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
