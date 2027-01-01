@@ -664,7 +664,9 @@ export const batteryView = {
     h += row(this._t(future ? "battSocForecast" : "battHistory"), soc == null ? "–" : `${this._battNum(soc, 0)} %`,
       `<i class="opt-swatch line${future ? " batt-dash" : ""}" style="--sw:var(--evcc-blue)"></i>`);
     for (const kind of last.kinds) {
-      const band = last.bands.find(b => b.kind === kind && b.s <= t && t < b.e);
+      // What runs right now ends at now in the chart, and is still on.
+      const on   = last.bands.find(b => b.kind === kind && !b.future && b.s <= t && t === last.win.now && b.e === t);
+      const band = on ?? last.bands.find(b => b.kind === kind && b.s <= t && t < b.e);
       h += row(this._t(kind === "charge" ? "battTabGridCharge" : "battTabGridDischarge"),
         band ? this._t(band.future ? "battPlanned" : "battActive") : "–",
         `<i class="opt-swatch band" style="--sw:${BAND_COLOR[kind]}"></i>`);

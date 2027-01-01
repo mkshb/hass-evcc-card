@@ -1955,6 +1955,24 @@ def plan_instances(browser, port, t):
     done(page)
 
 
+def band_now(browser, port, t):
+    """Grid charging that runs right now, read at now."""
+    t.group("battery - grid charging that runs now")
+    for name, last, limit, want in (("running", "on", None, "aktiv"), ("running, and planned to go on", "on", "9", "aktiv"),
+                                    ("over, planned again", "off", "9", "geplant"), ("over", "off", None, None)):
+        page = new_page(browser, 480, 1600)
+        errors = open_card(page, port, mode="battery", battery_ext=True, optimizer=True,
+                           set={"binary_sensor.evcc_battery_grid_charge_active": last, **({"number.evcc_battery_grid_charge_limit": limit} if limit else {"number.evcc_battery_grid_charge_limit": "unknown"})})
+        got = page.evaluate("""async last => { const c = window.__card, id = "binary_sensor.evcc_battery_grid_charge_active", own = window.__hass.callWS.bind(window.__hass), h = 3600;
+          const now = Date.now() / 1000;
+          window.__hass.callWS = m => m.entity_ids?.[0] === id ? Promise.resolve({ [id]: [{ s: "off", lu: now - 30 * h }, { s: "on", lu: now - 3 * h }, ...(last === "off" ? [{ s: "off", lu: now - h }] : [])] }) : own(m);
+          c._battHistCache = {}; c._render(); await new Promise(r => setTimeout(r, 300)); c._lastRenderKey = null; c._render();
+          const read = () => { const d = [...c.shadowRoot.querySelectorAll(".batt-detail .opt-dk")].find(e => e.textContent === c._t("battTabGridCharge")); return d ? d.nextElementSibling.textContent : null; };
+          const atNow = read(); c._battSelect(Date.now() - 2 * h * 1000); return { atNow, before: read() }; }""", last)
+        t.check((got["atNow"] == want or (want is None and got["atNow"] == "–")) and got["before"] == "aktiv" and not errors, f"{name}: at now {want or 'nothing'}, two hours ago active", json.dumps(got, ensure_ascii=False))
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7840,7 +7858,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
