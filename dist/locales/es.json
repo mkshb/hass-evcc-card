@@ -499,6 +499,7 @@
   "editorLanguageNamePt": "Portugués",
   "editorLanguageNameIt": "Italiano",
   "priorityHint": "Arrastra para reordenar. Arriba = mayor prioridad FV.",
+  "priorityMove": "{name}, posición {n} de {total}. Mover con las teclas de flecha.",
   "priorityApply": "Aplicar",
   "priorityReset": "Restablecer",
   "prioritySingleNote": "Solo un punto de carga visible.",

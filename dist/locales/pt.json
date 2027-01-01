@@ -499,6 +499,7 @@
   "editorLanguageNamePt": "Português",
   "editorLanguageNameIt": "Italiano",
   "priorityHint": "Arraste para reordenar. Topo = maior prioridade FV.",
+  "priorityMove": "{name}, posição {n} de {total}. Mover com as teclas de seta.",
   "priorityApply": "Aplicar",
   "priorityReset": "Redefinir",
   "prioritySingleNote": "Apenas um ponto de carregamento visível.",

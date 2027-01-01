@@ -499,6 +499,7 @@
   "editorLanguageNamePt": "Portugalski",
   "editorLanguageNameIt": "Włoski",
   "priorityHint": "Przeciągnij, aby zmienić kolejność. Góra = najwyższy priorytet PV.",
+  "priorityMove": "{name}, pozycja {n} z {total}. Przesuwanie klawiszami strzałek.",
   "priorityApply": "Zastosuj",
   "priorityReset": "Resetuj",
   "prioritySingleNote": "Widoczny tylko jeden punkt ładowania.",

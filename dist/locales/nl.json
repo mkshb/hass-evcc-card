@@ -499,6 +499,7 @@
   "editorLanguageNamePt": "Portugees",
   "editorLanguageNameIt": "Italiaans",
   "priorityHint": "Sleep om te herordenen. Bovenaan = hoogste PV-prioriteit.",
+  "priorityMove": "{name}, positie {n} van {total}. Verplaatsen met de pijltoetsen.",
   "priorityApply": "Toepassen",
   "priorityReset": "Resetten",
   "prioritySingleNote": "Slechts één laadpunt zichtbaar.",

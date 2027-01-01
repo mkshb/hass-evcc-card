@@ -499,6 +499,7 @@
   "editorLanguageNamePt": "Portugais",
   "editorLanguageNameIt": "Italien",
   "priorityHint": "Glisser pour réordonner. Haut = priorité PV la plus élevée.",
+  "priorityMove": "{name}, position {n} sur {total}. Déplacer avec les touches fléchées.",
   "priorityApply": "Appliquer",
   "priorityReset": "Réinitialiser",
   "prioritySingleNote": "Un seul point de charge visible.",

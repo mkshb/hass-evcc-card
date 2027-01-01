@@ -2299,6 +2299,31 @@ def plan_delete(browser, port, t):
         done(page)
 
 
+def priority_keys(browser, port, t):
+    """The priority list without a pointer."""
+    t.group("priority - by keyboard")
+    O, W = "number.evcc_openwb_priority", "number.evcc_wp_priority"
+    page = new_page(browser, 480, 700)
+    errors = open_card(page, port, mode="priority")
+    seen = lambda: page.evaluate("(() => { const r = window.__card.shadowRoot, h = r.activeElement; return [[...r.querySelectorAll('.priority-row')].map(e => e.dataset.lp).join(), h?.closest('.priority-row')?.dataset.lp ?? null, h?.getAttribute('aria-label') ?? null]; })()")
+    page.locator(in_card('.priority-row[data-lp="wp"] .priority-handle')).focus()
+    for key, order, place in (("ArrowDown", "openwb,wp", 2), ("ArrowUp", "wp,openwb", 1), ("ArrowUp", "wp,openwb", 1), ("End", "openwb,wp", 2), ("Home", "wp,openwb", 1)):
+        page.keyboard.press(key); page.wait_for_timeout(60)
+        got = seen()
+        t.check(got[:2] == [order, "wp"] and f"Platz {place} von 2" in (got[2] or ""), f"{key}: {order}, the focus stays with the row", json.dumps(got, ensure_ascii=False))
+    t.check(not svc(page), "nothing is written while it moves")
+    page.keyboard.press("Enter"); page.keyboard.press(" "); page.wait_for_timeout(60)
+    t.check(seen()[0] == "wp,openwb" and not svc(page), "Enter and Space do nothing", str(seen()))
+    page.locator(in_card("[data-priority-apply]")).click(); page.wait_for_timeout(200)
+    t.check({c["data"]["entity_id"]: c["data"]["value"] for c in svc(page)} == {W: 1, O: 0} and not errors, "apply writes the order", json.dumps(svc(page)))
+    done(page)
+    page = new_page(browser, 480, 700)
+    open_card(page, port, mode="priority", set={W: "unavailable"})
+    page.locator(in_card('.priority-row[data-lp="openwb"] .priority-handle')).focus(); page.keyboard.press("ArrowDown"); page.keyboard.press("Home"); page.wait_for_timeout(60)
+    t.check(page.evaluate("window.__card._priorityDraft ?? null") is None, "a value missing: nothing moves", str(seen()))
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8184,7 +8209,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "priority_keys": priority_keys, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

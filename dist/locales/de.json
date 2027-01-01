@@ -499,6 +499,7 @@
   "editorLanguageNamePt": "Portugiesisch",
   "editorLanguageNameIt": "Italienisch",
   "priorityHint": "Zum Sortieren ziehen. Oben = höchste PV-Priorität.",
+  "priorityMove": "{name}, Platz {n} von {total}. Mit den Pfeiltasten verschieben.",
   "priorityApply": "Übernehmen",
   "priorityReset": "Zurücksetzen",
   "prioritySingleNote": "Nur ein Ladepunkt sichtbar.",

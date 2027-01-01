@@ -499,6 +499,7 @@
   "editorLanguageNamePt": "Portoghese",
   "editorLanguageNameIt": "Italiano",
   "priorityHint": "Trascina per riordinare. In alto = priorità FV più alta.",
+  "priorityMove": "{name}, posizione {n} di {total}. Spostare con i tasti freccia.",
   "priorityApply": "Applica",
   "priorityReset": "Ripristina",
   "prioritySingleNote": "È visibile un solo punto di ricarica.",

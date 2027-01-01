@@ -499,6 +499,7 @@
   "editorLanguageNamePt": "Portuguese",
   "editorLanguageNameIt": "Italian",
   "priorityHint": "Drag to reorder. Top = highest PV priority.",
+  "priorityMove": "{name}, position {n} of {total}. Move with the arrow keys.",
   "priorityApply": "Apply",
   "priorityReset": "Reset",
   "prioritySingleNote": "Only one loadpoint visible.",
