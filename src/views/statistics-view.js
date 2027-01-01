@@ -26,7 +26,7 @@ export const statisticsView = {
 
   // The locale of the chart labels: the configured language, else the one from
   // HA, else English, the reference locale, like every other text of the card.
-  _statsLang() { return (this._config?.language || this._hass?.language || "en").split("-")[0]; },
+  _statsLang() { return this._lang().split("-")[0]; },
 
   // Earliest/latest session date — bounds the month/year stepper.
   _sessionRange(sessions) {
@@ -503,7 +503,7 @@ export const statisticsView = {
     const totals = [
       item(this._t("statsSessions"), k.count),
       k.seconds != null ? item(this._t("vehicleChargeDuration"), fmtHours(k.seconds)) : "",
-      k.avgPrice != null ? item(this._t("statsAvgPrice"), escHtml(fmtPrice(k.avgPrice, cur, this._hass?.language, { unit: "short" }))) : "",
+      k.avgPrice != null ? item(this._t("statsAvgPrice"), escHtml(fmtPrice(k.avgPrice, cur, this._lang(), { unit: "short" }))) : "",
       k.avgCo2 != null ? item(this._t("statsAvgCo2"), `${k.avgCo2 >= 10 ? Math.round(k.avgCo2) : k.avgCo2.toFixed(1)} g/kWh`) : "",
     ].filter(Boolean);
     // Four do not fit in one row; two rows of two rather than one left alone.
@@ -734,7 +734,7 @@ export const statisticsView = {
     const items = [
       `<span class="sf-item"><span class="sf-val">${Math.round(k.kwh)} kWh</span><span class="sf-lbl">${this._t("statsCharged")}</span></span>`,
       k.hasSolar ? `<span class="sf-item"><span class="sf-val" style="color:var(--evcc-green)">${Math.round(k.solarPct)} %</span><span class="sf-lbl">${this._t("statsSolarShare")}</span></span>` : "",
-      k.avgPrice != null ? `<span class="sf-item"><span class="sf-val">${escHtml(fmtPrice(k.avgPrice, cur, this._hass?.language, { unit: "short" }))}</span><span class="sf-lbl">${this._t("statsAvgPrice")}</span></span>` : "",
+      k.avgPrice != null ? `<span class="sf-item"><span class="sf-val">${escHtml(fmtPrice(k.avgPrice, cur, this._lang(), { unit: "short" }))}</span><span class="sf-lbl">${this._t("statsAvgPrice")}</span></span>` : "",
     ].filter(Boolean);
     if (k.kwh <= 0) return "";
     return `<div class="stats-footer"><div class="sf-period">${periodLabel}</div><div class="sf-items">${items.join('<span class="sf-sep"></span>')}</div></div>`;

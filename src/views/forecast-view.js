@@ -293,7 +293,7 @@ export const forecastView = {
   // ── Header ─────────────────────────────────────────────────────────────
 
   _fcPrice(v, m, opts) {
-    return fmtPrice(v, m.currency, this._hass?.language || "en", opts);
+    return fmtPrice(v, m.currency, this._lang(), opts);
   },
 
   // "45 min", "2 h", "2 h 30 min".
@@ -316,7 +316,7 @@ export const forecastView = {
     if (!m.hasPrice) return "";
     const lvl   = m.level(0);
     const color = lvl === "cheap" ? "var(--evcc-green)" : lvl === "dear" ? "var(--evcc-red)" : "var(--primary-text-color)";
-    const unit  = priceScale(m.currency, this._hass?.language || "en").unit.replace(/\/kWh$/, "");
+    const unit  = priceScale(m.currency, this._lang()).unit.replace(/\/kWh$/, "");
     const jump  = (k, inner, cls, label) =>
       `<button type="button" class="fc-jump ${cls}" data-fc-jump="${k}" aria-label="${escAttr(label)}">${inner}</button>`;
     const stat  = (key, k) => {
@@ -437,7 +437,7 @@ export const forecastView = {
   // midnight, the hours labelled under the last lane. A pointer or the arrow
   // keys pick a slot in all lanes.
   _renderFcChart(m, page, sel, limits) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const lanes = [];
     const ps = priceScale(m.currency, lang);
     if (m.hasSolar) lanes.push({ kind: "solar", h: LANE_SOLAR, title: this._t("optPv"), sub: this._fcSolarSums(m, page) });
@@ -561,7 +561,7 @@ export const forecastView = {
   // out once nothing is), a day the solar forecast does not reach the end of is
   // left out, also when the price goes on beyond it.
   _fcSolarSums(m, page) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const days = new Map();
     for (let k = page.a; k <= page.b; k++) {
       const d = new Date(m.ts[k]); d.setHours(0, 0, 0, 0);
@@ -605,7 +605,7 @@ export const forecastView = {
 
   // The values of slot k, under the chart.
   _renderFcDetail(m, k) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const row = (label, val, swatch = "") =>
       `<span class="opt-dk">${swatch}${escHtml(label)}</span><span class="opt-dv">${escHtml(val)}</span>`;
     const d = new Date(m.ts[k]);

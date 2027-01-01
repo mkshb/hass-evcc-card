@@ -2229,6 +2229,30 @@ def heating_empty(browser, port, t):
         done(page)
 
 
+def language_numbers(browser, port, t):
+    """The configured language counts for numbers and times as well."""
+    t.group("config - language of numbers and times")
+    cases = (("loadpoint", {"loadpoint": "openwb"}), ("battery", {}), ("optimizer", {}), ("forecast", {}), ("plan", {"loadpoint": "openwb"}), ("stats", {"stats_period": "month"}), ("vehicle", {"vehicle": "ex30"}), ("grid", {}))
+    for mode, cfg in cases:
+        out = {}
+        for name, hass, lang in (("set", "de", "en"), ("english", "en", None), ("german", "de", None)):
+            page = new_page(browser, 480, 2600); page.clock.set_fixed_time(OPT_TIME)
+            kw = {"optimizer": "plan"} if mode == "optimizer" else {"battery_ext": True, "optimizer": True} if mode == "battery" else {}
+            errors = open_card(page, port, config={"mode": mode, **cfg, **({"language": lang} if lang else {})}, lang=hass,
+                               set={"number.evcc_openwb_smart_cost_limit": "0.255"}, **kw)
+            # HA itself names the vehicle of the select, in its own language.
+            out[name] = page.evaluate("window.__card.shadowRoot.querySelector('ha-card').innerText.replace(/\\s+/g, ' ')")
+            t.check(not errors, f"{mode}, {name}: renders", "; ".join(errors)[:200])
+            done(page)
+        diff = [(a, b) for a, b in zip(out["set"].split(), out["english"].split()) if a != b][:6]
+        t.check(out["set"] == out["english"] and out["set"] != out["german"], f"{mode}: reads as in an English Home Assistant", str(diff))
+    for lang in ("de_DE", "no such language", "x"):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": "battery", "language": lang})
+        t.check(not errors and page.locator(in_card(".batt-chart-svg")).count() == 1, f"language {lang!r}: the card renders", "; ".join(errors)[:200])
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8114,7 +8138,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

@@ -349,7 +349,7 @@ export const optimizerView = {
     const diff = Math.round((day - today.getTime()) / (24 * HOUR));
     if (diff === 0) return this._t("optToday");
     if (diff === 1) return this._t("optTomorrow");
-    return new Date(day).toLocaleDateString(this._hass?.language || "en", { weekday: "long" });
+    return new Date(day).toLocaleDateString(this._lang(), { weekday: "long" });
   },
 
   _renderOptStepper(pages, pi) {
@@ -378,7 +378,7 @@ export const optimizerView = {
   // ── Header and summary ─────────────────────────────────────────────────
 
   _optClock(t) {
-    return new Date(t).toLocaleTimeString(this._hass?.language || "en", { hour: "2-digit", minute: "2-digit" });
+    return new Date(t).toLocaleTimeString(this._lang(), { hour: "2-digit", minute: "2-digit" });
   },
 
   _optCurrency() {
@@ -386,7 +386,7 @@ export const optimizerView = {
   },
 
   _renderOptMeta(m) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const cur  = this._optCurrency();
     const items = [];
     if (m.updated) items.push(this._t("optPlanFrom", { time: `<b>${this._optClock(m.updated)}</b>` }));
@@ -505,7 +505,7 @@ export const optimizerView = {
   // lane; a pointer or the arrow keys pick a slot across all lanes.
   _renderOptChart(m, page, sel) {
     const lanes = this._optLanes(m);
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
 
     // The scale and the axis labels of each lane first: the longest label
     // sets the left margin. Price and power span the whole plan, so a series
@@ -716,7 +716,7 @@ export const optimizerView = {
 
   // The values of slot k, under the chart.
   _renderOptDetail(m, k) {
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     const row = (label, val, color) =>
       `<span class="opt-dk">${color ? `<i class="opt-swatch box" style="--sw:var(${color})"></i>` : ""}${escHtml(label)}</span><span class="opt-dv">${escHtml(val)}</span>`;
     const d = new Date(m.ts[k]);

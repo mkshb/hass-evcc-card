@@ -495,6 +495,16 @@ export class EvccCard extends HTMLElement {
       : "M7.41,8.58L12,13.17L16.59,8.58L18,10L12,16L6,10L7.41,8.58Z");
   }
 
+  // The language numbers, dates and times are written in: the configured one,
+  // as for the texts, else the one of Home Assistant. One that is no language
+  // tag would throw in every format call.
+  _lang() {
+    for (const lang of [this._config?.language, this._hass?.language]) {
+      try { if (lang) return Intl.getCanonicalLocales(String(lang).replace(/_/g, "-"))[0]; } catch (e) { /* the next one */ }
+    }
+    return "en";
+  }
+
   _t(key, replacements = {}) {
     // Use pre-resolved strings from current render cycle; fall back to resolving on demand
     const strings = this._renderStrings ?? (() => {

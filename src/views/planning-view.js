@@ -179,7 +179,7 @@ export const planningView = {
     const fmtDt = (iso) => {
       if (!iso || iso === "unknown" || iso === "unavailable") return null;
       try {
-        return new Date(iso).toLocaleString(this._config.language || this._hass?.language || "en", {
+        return new Date(iso).toLocaleString(this._lang(), {
           weekday: "short", day: "2-digit", month: "2-digit",
           hour: "2-digit", minute: "2-digit"
         });
@@ -475,7 +475,7 @@ export const planningView = {
         forecastRates = primary.data.rates;
       }
     }
-    const unit = isCo2 ? "g CO₂/kWh" : escHtml(priceScale(preview.currency, this._hass?.language).unit);
+    const unit = isCo2 ? "g CO₂/kWh" : escHtml(priceScale(preview.currency, this._lang()).unit);
 
     const chart = this._renderPlanPreviewChart(forecastRates, preview.plan, preview, unit);
     const summary = this._renderPlanPreviewSummary(preview, unit);
@@ -634,7 +634,7 @@ export const planningView = {
     const avgLabel = isCo2 ? this._t("planPreviewCo2") : `${this._t("planPreviewCost")} Ø`;
     const avgStr = avgVal === null ? "–" : isCo2
       ? `${Math.round(avgVal)} g/kWh`
-      : escHtml(fmtPrice(avgVal, currency, this._hass?.language));
+      : escHtml(fmtPrice(avgVal, currency, this._lang()));
 
     return `<div class="plan-preview-header">
       <div class="plan-preview-left">

@@ -263,7 +263,7 @@ export const loadpointView = {
     const target = date(ents.effective_plan_time);
     if (active ? !end : !start || start.getTime() <= Date.now()) return "";
 
-    const lang    = this._config.language || this._hass?.language || "en";
+    const lang    = this._lang();
     // evcc's planTimeUnreachable: the projected end lies after the target time.
     // A minute of slack keeps rounding in evcc's projection from raising it.
     const overrun = end && target ? (end.getTime() - target.getTime()) / 1000 : 0;
@@ -650,7 +650,7 @@ export const loadpointView = {
     const raw = unitStr(this._hass, entityId);
     const cur = priceCurrency(raw);
     if (cur === null) return isNaN(v) ? "" : `${v}${raw ? ` ${raw}` : ""}`;
-    return fmtPrice(v, cur, this._hass?.language, { unit });
+    return fmtPrice(v, cur, this._lang(), { unit });
   },
 
   _renderSessionInfo(ents, charging = false) {

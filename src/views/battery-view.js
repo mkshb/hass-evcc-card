@@ -152,7 +152,7 @@ export const batteryView = {
 
   // A number in the HA language ("2,9" in German), at most `d` decimals.
   _battNum(v, d = 1) {
-    return Number(v).toLocaleString(this._hass?.language || "en", { maximumFractionDigits: d });
+    return Number(v).toLocaleString(this._lang(), { maximumFractionDigits: d });
   },
 
   // A power in kW. evcc's power sign: positive discharges, negative charges.
@@ -248,7 +248,7 @@ export const batteryView = {
 
   // "14:30", "morgen 06:15" or "Fr 06:15" relative to today.
   _battTimeLabel(d) {
-    const lang  = this._hass?.language || "en";
+    const lang  = this._lang();
     const clock = d.toLocaleTimeString(lang, { hour: "2-digit", minute: "2-digit" });
     const day   = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
     const diff  = Math.round((day(d) - day(new Date())) / DAY);
@@ -548,7 +548,7 @@ export const batteryView = {
 
     // Hour ticks every six hours; midnight carries the weekday, bold and in the
     // text colour, as the days are what the eye finds its way by.
-    const lang = this._hass?.language || "en";
+    const lang = this._lang();
     let ticks = "";
     const first = new Date(win.start); first.setMinutes(0, 0, 0);
     for (let t = first.getTime() + HOUR; t < win.end; t += HOUR) {
@@ -665,7 +665,7 @@ export const batteryView = {
   _renderBattDetail(t) {
     const last = this._battLast;
     if (!last) return "";
-    const lang   = this._hass?.language || "en";
+    const lang   = this._lang();
     const future = t > last.win.now;
     const now    = Date.now();
     const rel    = Math.floor(t / SLOT) === Math.floor(now / SLOT) ? this._t("battActiveNow")
@@ -940,7 +940,7 @@ export const batteryView = {
     // The feed-in tariff is always a price; the planner follows the cost type.
     // A price reads in ct as in evcc (fmtPrice), a CO₂ intensity in g/kWh.
     const isCo2 = kind === "planner" && res.data.smartCostType === "co2";
-    const lang  = this._hass?.language || "en";
+    const lang  = this._lang();
     const fmt   = v => isCo2 ? `${this._battNum(v, 0)} g/kWh` : fmtPrice(v, res.data.currency, lang);
     const vals  = slots.map(r => r.v);
     const min   = Math.min(...vals), max = Math.max(...vals);

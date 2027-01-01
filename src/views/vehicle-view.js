@@ -141,7 +141,7 @@ export const vehicleView = {
   _vehicleAge(updated) {
     if (!updated) return "";
     const min = Math.max(0, Math.round((Date.now() - updated) / 60000));
-    const lang = this._config.language || this._hass?.language || "en";
+    const lang = this._lang();
     let text;
     try {
       const rtf = new Intl.RelativeTimeFormat(lang, { numeric: "auto" });
@@ -575,7 +575,7 @@ export const vehicleView = {
     if (!lp?.connected || !this._hasPlanBlock(lp.ents, true)) return "";
     const ents   = lp.ents;
     const time   = ents.effective_plan_time ? stateVal(this._hass, ents.effective_plan_time) : null;
-    const when   = fmtClock(time, this._config.language || this._hass?.language || "en");
+    const when   = fmtClock(time, this._lang());
     const active = ents.plan_active ? isOn(this._hass, ents.plan_active) : false;
     const energy = this._planKind(ents) === "energy";
     const goalId = energy ? ents.plan_energy : ents.effective_plan_soc;

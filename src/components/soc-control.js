@@ -242,7 +242,7 @@ export const socControl = {
   // for every other slider, a CO₂ limit included. The entity keeps its own unit.
   _sliderPrice(entityId) {
     const currency = entityId ? priceCurrency(unitStr(this._hass, entityId)) : null;
-    return currency === null ? null : { currency, ...priceScale(currency, this._hass?.language) };
+    return currency === null ? null : { currency, ...priceScale(currency, this._lang()) };
   },
 
   // The value next to a slider: "21,0 ct/kWh" for a price, the value and the
@@ -250,7 +250,7 @@ export const socControl = {
   _sliderText(entityId, value, step, unit = displayUnit(this._hass, entityId)) {
     const price = this._sliderPrice(entityId);
     if (!price) return `${value} ${unit}`;
-    return fmtPrice(value, price.currency, this._hass?.language, { decimals: stepDecimals(this._priceStep(step, price)) });
+    return fmtPrice(value, price.currency, this._lang(), { decimals: stepDecimals(this._priceStep(step, price)) });
   },
 
   // A slider step in the unit the price shows in (0.005 €/kWh → 0.5 ct/kWh).
@@ -384,7 +384,7 @@ export const socControl = {
     // locale's digit grouping ("1.000,0") or its own digits would not survive
     // the trip. The decimal comma does, and it is what those keyboards type,
     // so the field keeps it where the language uses one.
-    const comma = (1.1).toLocaleString(this._hass?.language || "en").includes(",");
+    const comma = (1.1).toLocaleString(this._lang()).includes(",");
     const show  = () => {
       field.value = price ? (comma ? cur.toFixed(decimals).replace(".", ",") : cur.toFixed(decimals))
                           : fmtNum(cur, decimals);
