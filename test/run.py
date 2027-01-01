@@ -5314,6 +5314,23 @@ def keyboard(browser, port, t):
     t.check(before is not None and shown() != before, "flow: Space on the focused graphic folds the table", f"{before} -> {shown()}")
     done(page)
 
+    # An element that stays while the entity behind it goes: no button, no
+    # tab stop, no event without an entity, and all of it back with the entity.
+    page = new_page(browser, 480, 1600)
+    open_card(page, port, mode="site")
+    got = page.evaluate("""async () => { const c = window.__card, host = c.shadowRoot.querySelector(".card-content"), out = [];
+      const now = c._renderNow; let row = true;
+      c.addEventListener("hass-more-info", e => out.push(e.detail.entityId ?? "no entity"));
+      const styles = c._styleTag; c._styleTag = function () { return styles.call(this) + `<p class="probe"${row ? ' data-more-info="sensor.evcc_pv_power"' : ""}>x</p>`; };
+      const el = () => c.shadowRoot.querySelector("p.probe"), seen = () => [el().getAttribute("role"), el().getAttribute("tabindex")].join();
+      c._render(); const first = el(); out.push(seen()); el().click();
+      row = false; c._render(); out.push(seen()); el().click();
+      row = true;  c._render(); out.push(seen()); el().click();
+      out.push(first === el()); return out; }""")
+    t.check(got == ["button,0", "sensor.evcc_pv_power", ",", "button,0", "sensor.evcc_pv_power", True],
+            "an element without its entity is no button any more, and one again with it", json.dumps(got))
+    done(page)
+
     t.group("keyboard - language fallback")
     page = new_page(browser, 480, 1600)
     open_card(page, port, mode="loadpoint")
