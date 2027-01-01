@@ -44,7 +44,7 @@ export const chartPx = {
       if (this._chartFrame) return;
       this._chartFrame = requestAnimationFrame(() => {
         this._chartFrame = null;
-        if (this.isConnected) this._render();
+        this._render();
       });
     });
     ro.disconnect();

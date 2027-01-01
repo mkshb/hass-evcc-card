@@ -1883,6 +1883,43 @@ def lifecycle(browser, port, t):
     t.check(not errors, "no console errors across the re-mounts", "; ".join(errors)[:200])
     done(page)
 
+    # What comes up while the card is off the page and moves no state: an answer
+    # to a request, the refresh of a view that asks on a clock, a new config.
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, mode="stats"); page.wait_for_timeout(600)
+    got = page.evaluate("""async () => {
+      const c = window.__card, host = c.parentNode, wait = ms => new Promise(r => setTimeout(r, ms));
+      let drawn = 0; const now = c._renderNow; c._renderNow = function () { drawn++; return now.call(this); };
+      const out = {};
+      // the first one settles the render key, which the answers before it did not touch
+      host.removeChild(c); host.appendChild(c); await wait(500);
+      drawn = 0; host.removeChild(c); host.appendChild(c); await wait(500); out.idle = drawn;
+      c._wsRenderTimer = setTimeout(() => {}, 500); host.removeChild(c);
+      drawn = 0; await wait(600); out.off = drawn;
+      host.appendChild(c); out.answer = drawn;
+      host.removeChild(c); drawn = 0; c._render(); c._render(); out.asked = drawn;
+      host.appendChild(c); out.timer = drawn;
+      host.removeChild(c); drawn = 0; c.setConfig({ mode: "grid" }); out.config = drawn;
+      host.appendChild(c); out.shown = drawn > 0 && !!c.shadowRoot.querySelector(".s2-chip");
+      return out; }""")
+    t.check(got["idle"] == 0, "a re-mount with nothing missed draws nothing", json.dumps(got))
+    t.check(got["off"] == 0 and got["answer"] == 1, "an answer whose render was cut off by the detach shows on the re-mount", json.dumps(got))
+    t.check(got["asked"] == 0 and got["timer"] == 1, "a timer does not draw off the page, the re-mount does, once", json.dumps(got))
+    t.check(got["config"] == 0 and got["shown"], "a config set off the page shows on the re-mount", json.dumps(got))
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+    for mode, timer in (("forecast", "_fcRefreshTimer"), ("optimizer", "_optRefreshTimer")):
+        page = new_page(browser, 480, 1400)
+        if mode == "optimizer": page.clock.set_fixed_time(OPT_TIME)
+        open_card(page, port, config={"mode": mode}, **({"optimizer": "plan"} if mode == "optimizer" else {})); page.wait_for_timeout(300)
+        alive = page.evaluate("""async timer => { const c = window.__card, host = c.parentNode;
+          const before = !!c[timer]; host.removeChild(c);
+          clearTimeout(c[timer]); c[timer] = null; c._render();   // the clock runs out off the page
+          host.appendChild(c); await new Promise(r => setTimeout(r, 400));
+          return [before, !!c[timer]]; }""", timer)
+        t.check(alive == [True, True], f"{mode}: the refresh goes on after a detach that outlasted it", str(alive))
+        done(page)
+
     # The site and flow views fold their detail table on a click on the flow
     # graphic. That used to be an inline onclick through a global registry, which
     # a strict Content-Security-Policy blocks; now it is a data-action in the

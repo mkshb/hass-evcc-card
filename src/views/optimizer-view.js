@@ -186,7 +186,7 @@ export const optimizerView = {
     if (this._optRefreshTimer) return;
     this._optRefreshTimer = setTimeout(() => {
       this._optRefreshTimer = null;
-      if (this.isConnected && this._config.mode === "optimizer") this._render();
+      if (this._config.mode === "optimizer") this._render();
     }, REFRESH);
   },
 

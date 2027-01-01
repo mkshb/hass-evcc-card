@@ -126,6 +126,7 @@ export class EvccCard extends HTMLElement {
   // re-order, edit mode). Everything disconnectedCallback tears down has to be
   // rebuilt here, or the re-mounted card is only half alive.
   connectedCallback() {
+    this._detached = false;
     window.addEventListener("evcc-plan-reset", this._onPlanReset);
     if (!this._countdownInterval) {
       this._countdownInterval = setInterval(() => this._tickCountdowns(), 1000);
@@ -133,11 +134,20 @@ export class EvccCard extends HTMLElement {
     // A render that was cancelled on detach is scheduled again from the state
     // we already hold; the setter renders only when something changed.
     if (this._hass) this.hass = this._hass;
+    // A render that came up while the card was off the page: an answer to a
+    // request, a timer, a new configuration. None of it moves a state, so the
+    // setter would not notice.
+    if (this._renderMissed) {
+      this._renderMissed = false;
+      this._render();
+    }
     this._scheduleCapsRetry();
     this._statsScheduleRefresh();
   }
 
   disconnectedCallback() {
+    this._detached = true;
+    if (this._wsRenderTimer || this._pendingRender) this._renderMissed = true;
     window.removeEventListener("evcc-plan-reset", this._onPlanReset);
     if (this._countdownInterval) {
       clearInterval(this._countdownInterval);
@@ -515,6 +525,9 @@ export class EvccCard extends HTMLElement {
 
   _render() {
     if (!this._hass) return;
+    // Off the page nobody sees it, and connectedCallback catches up. A card not
+    // yet put on a page does render, HA hands it its hass before.
+    if (this._detached) { this._renderMissed = true; return; }
     // Whoever asks for the render, the hass setter, a WebSocket result, a plan
     // reset or a tab: nothing replaces the DOM under the user's hands. The
     // interaction that holds it renders when it ends (pointerup, panel close,

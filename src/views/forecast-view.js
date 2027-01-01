@@ -146,7 +146,7 @@ export const forecastView = {
     if (this._fcRefreshTimer) return;
     this._fcRefreshTimer = setTimeout(() => {
       this._fcRefreshTimer = null;
-      if (this.isConnected && this._config.mode === "forecast") this._render();
+      if (this._config.mode === "forecast") this._render();
     }, REFRESH);
   },
 
