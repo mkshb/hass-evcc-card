@@ -169,7 +169,7 @@ export const planningView = {
     const vehicleSelectHtml = choices ? `
       <div class="plan-row">
         <label>${this._t("vehicle")}</label>
-        <select class="plan-vehicle-select" data-lp="${escAttr(lpName)}" data-entity="${vehicleEntityId ?? ""}">
+        <select class="plan-vehicle-select" aria-label="${escAttr(this._t("vehicle"))}" data-lp="${escAttr(lpName)}" data-entity="${vehicleEntityId ?? ""}">
           ${choices.options.map(o => `
             <option value="${escAttr(o.id)}" ${o.id === choices.current ? "selected" : ""}>${escHtml(o.name)}</option>
           `).join("")}
@@ -195,7 +195,7 @@ export const planningView = {
     const contHtml     = contState ? `
       <div class="plan-row">
         <label>${this._t("planStrategyContinuous")}</label>
-        <button class="toggle ${contOn ? "on" : ""}"
+        <button class="toggle ${contOn ? "on" : ""}" aria-label="${escAttr(this._t("planStrategyContinuous"))}"
                 data-entity="${contEntityId}"
                 data-domain="switch"
                 data-on="${contOn}"
@@ -218,7 +218,7 @@ export const planningView = {
     const preHtml = (preState && preOptions.length) ? `
       <div class="plan-row">
         <label>${this._t("planStrategyPrecondition")}</label>
-        <select class="plan-precondition-select" data-entity="${preEntityId}" data-lp="${escAttr(lpName)}"${lock}>
+        <select class="plan-precondition-select" aria-label="${escAttr(this._t("planStrategyPrecondition"))}" data-entity="${preEntityId}" data-lp="${escAttr(lpName)}"${lock}>
           ${preOptions.map(opt => `
             <option value="${escAttr(opt)}" ${opt === preCurrent ? "selected" : ""}>${fmtPre(opt)}</option>
           `).join("")}
@@ -250,19 +250,19 @@ export const planningView = {
           ${vehicleSelectHtml}
           <div class="plan-row">
             <label>${this._t("finishBy")}</label>
-            <input type="datetime-local" class="plan-time-input"
+            <input type="datetime-local" class="plan-time-input" aria-label="${escAttr(this._t("finishBy"))}"
                    value="${defaultDt}" data-lp="${escAttr(lpName)}"${lock} />
           </div>
           <div class="plan-row">
             <label>${this._t(kind === "energy" ? "planTargetEnergy" : "targetSoc")}</label>
             <div class="plan-soc-control">
               ${kind === "energy" ? `
-              <input type="range" class="plan-soc-range" data-kind="energy"
+              <input type="range" class="plan-soc-range" data-kind="energy" aria-label="${escAttr(this._t("planTargetEnergy"))}" aria-valuetext="${planState.energy} kWh"
                      min="1" max="${maxEnergy}" step="1" value="${planState.energy}"
                      data-lp="${escAttr(lpName)}"${lock} />
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
                       title="${this._t("sliderEditHint")}"${lock}>${planState.energy} kWh</button>` : `
-              <input type="range" class="plan-soc-range" data-kind="soc"
+              <input type="range" class="plan-soc-range" data-kind="soc" aria-label="${escAttr(this._t("targetSoc"))}" aria-valuetext="${defaultSoc} %"
                      min="5" max="100" step="5" value="${defaultSoc}"
                      data-lp="${escAttr(lpName)}"${lock} />
               <button type="button" class="slider-val plan-soc-val" data-plan-soc-edit
@@ -745,7 +745,7 @@ export const planningView = {
               <span class="rplan-field"><span class="rplan-label">${this._t("departure")}</span><span class="rplan-value">${time}</span></span>
               <span class="rplan-field"><span class="rplan-label">${this._t("targetSoc")}</span><span class="rplan-value">${soc}</span></span>
             </div>
-            <button class="toggle ${p.active ? "on" : ""}"
+            <button class="toggle ${p.active ? "on" : ""}" aria-label="${escAttr([(p.weekdays || []).map(d => this._t("weekday" + d)).join(", "), time, soc].filter(Boolean).join(", "))}"
                     data-entity="${p.entityId}"
                     data-domain="switch"
                     data-on="${p.active}">
@@ -848,7 +848,9 @@ export const planningView = {
         if (this._planState[lpName]) Object.assign(this._planState[lpName], { [energy ? "energy" : "soc"]: val, dirty: true, error: null });
         if (before) before.moved = val;
         const span = input.nextElementSibling;
-        if (span) span.textContent = `${val} ${energy ? "kWh" : "%"}`;
+        const text = `${val} ${energy ? "kWh" : "%"}`;
+        if (span) span.textContent = text;
+        input.setAttribute("aria-valuetext", text);
       });
       // A finished change renders: the markup then carries the value the user
       // set, and a target the card sets later (another vehicle, a save, a new

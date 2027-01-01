@@ -72,7 +72,7 @@ export const socControl = {
         "3-phasig": "3", "3": "3",
       };
       const buttons = options.map(opt => `
-        <button class="phase-btn ${opt === current ? "active" : ""}"
+        <button class="phase-btn ${opt === current ? "active" : ""}" aria-label="${escAttr(`${this._t("phases")}: ${PHASE_LABELS[opt] ?? opt}`)}"
                 data-entity="${entityId}" data-value="${escAttr(opt)}">
           ${PHASE_LABELS[opt] ?? escHtml(opt)}
         </button>`).join("");
@@ -223,16 +223,18 @@ export const socControl = {
     // The value doubles as a tap target that opens the direct-input panel
     // (see _openSliderEdit); it must stay the range input's next sibling
     // because the live "input" handler updates it by that relation.
+    const text = isNaN(_v) ? (unsetLabel && stateVal(this._hass, entityId) === "unknown" ? unsetLabel : "–")
+      : zeroLabel && val === 0 ? zeroLabel : this._sliderText(entityId, val, step, unit);
     return `
       <div class="slider-row">
         <label>${label}</label>
         <div class="slider-control">
-          <input type="range"
+          <input type="range" aria-label="${escAttr(label)}" aria-valuetext="${escAttr(text)}"
                  min="${min}" max="${max}" step="${step}" value="${sliderVal}"
                  data-entity="${entityId}"
                  data-domain="${domain}"${locked ? " disabled" : ""} />
           <button type="button" class="slider-val" data-slider-edit${locked ? " disabled" : ""}
-                  title="${this._t("sliderEditHint")}">${isNaN(_v) ? (unsetLabel && stateVal(this._hass, entityId) === "unknown" ? unsetLabel : "–") : zeroLabel && val === 0 ? zeroLabel : escHtml(this._sliderText(entityId, val, step, unit))}</button>
+                  title="${this._t("sliderEditHint")}">${escHtml(text)}</button>
         </div>
       </div>`;
   },
@@ -249,7 +251,7 @@ export const socControl = {
   // entity's unit otherwise. A step finer than the price's decimals adds some.
   _sliderText(entityId, value, step, unit = displayUnit(this._hass, entityId)) {
     const price = this._sliderPrice(entityId);
-    if (!price) return `${value} ${unit}`;
+    if (!price) return unit ? `${value} ${unit}` : String(value);
     return fmtPrice(value, price.currency, this._lang(), { decimals: stepDecimals(this._priceStep(step, price)) });
   },
 
@@ -339,7 +341,7 @@ export const socControl = {
     panel.innerHTML = `
       <button type="button" class="slider-edit-btn" data-edit-dec aria-label="−"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M19,13H5V11H19V13Z"/></svg></button>
       <div class="slider-edit-field">
-        <input type="text" inputmode="decimal" class="slider-edit-input" autocomplete="off" spellcheck="false" />
+        <input type="text" inputmode="decimal" class="slider-edit-input" aria-label="${escAttr(btn.closest(".slider-row, .plan-row")?.querySelector("label")?.textContent || unit)}" autocomplete="off" spellcheck="false" />
         <span class="slider-edit-unit">${escHtml(unit)}</span>
       </div>
       <button type="button" class="slider-edit-btn" data-edit-inc aria-label="+"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="22" height="22" fill="currentColor"><path d="M19,13H13V19H11V13H5V11H11V5H13V11H19V13Z"/></svg></button>
@@ -537,7 +539,7 @@ export const socControl = {
       <div class="slider-row">
         <label>${this._t("batteryBoost")}</label>
         <div class="slider-control">
-          <input type="range"
+          <input type="range" aria-label="${escAttr(this._t("batteryBoost"))}" aria-valuetext="${escAttr(label)}"
                  min="${min}" max="${max}" step="${step}" value="${curPct}"
                  data-boost-entity="${limitId}"
                  data-options='${escAttr(JSON.stringify(options))}' />
@@ -559,6 +561,7 @@ export const socControl = {
         const display = input.nextElementSibling;
         if (!display) return;
         display.textContent = val === 100 ? this._t("toggleOff") : val === 0 ? `0 % (${this._t("fullDischarge")})` : `${val} %`;
+        input.setAttribute("aria-valuetext", display.textContent);
       });
       input.addEventListener("pointerup",  () => this._boostCommit(input));
       input.addEventListener("pointercancel", () => this._sliderCancelled(input));
@@ -599,7 +602,9 @@ export const socControl = {
       });
       input.addEventListener("input", () => {
         const span = input.nextElementSibling;
-        if (span) span.textContent = this._sliderText(input.dataset.entity, this._sliderValueFor(input), input.step);
+        const text = this._sliderText(input.dataset.entity, this._sliderValueFor(input), input.step);
+        if (span) span.textContent = text;
+        input.setAttribute("aria-valuetext", text);
       });
       input.addEventListener("pointerup", () => {
         this._isDragging = false;

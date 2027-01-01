@@ -201,7 +201,7 @@ export const batteryView = {
     return `
       <div class="batt-status">
         <div class="batt-status-main">
-          <span class="batt-status-icon" style="color:${color}"${moreInfo(site.battery_soc)}>${icon(MDI.battery, 32, color)}</span>
+          <span class="batt-status-icon" aria-label="${escAttr(this._t("homeBattery"))}" style="color:${color}"${moreInfo(site.battery_soc)}>${icon(MDI.battery, 32, color)}</span>
           <span class="batt-status-soc" style="color:${color}"${moreInfo(site.battery_soc)}>${socRaw === null ? "–" : `${Math.round(soc)} %`}</span>
           <div class="batt-status-stats">${energy}${powerHtml}</div>
         </div>
@@ -770,7 +770,7 @@ export const batteryView = {
     return `
       <div class="batt-switch-row${locked ? " locked" : ""}">
         <span class="batt-switch-desc"${moreInfo(infoId)}>${desc}</span>
-        <button class="batt-discharge-toggle ${on ? "on" : ""}" role="switch" aria-checked="${on}" data-on="${on}" ${attrs}${locked ? " disabled" : ""}>
+        <button class="batt-discharge-toggle ${on ? "on" : ""}" role="switch" aria-checked="${on}"${/aria-label=/.test(attrs) ? "" : ` aria-label="${escAttr(String(desc).replace(/<[^>]*>/g, ""))}"`} data-on="${on}" ${attrs}${locked ? " disabled" : ""}>
           <span class="batt-toggle-knob"></span>
         </button>
       </div>`;
@@ -811,12 +811,12 @@ export const batteryView = {
       : o === 100 ? this._t("battBufferStartFull") : this._t("battBufferStartAbove", { soc: `${o} %` });
 
     // `line`: the value has a line in the chart and takes its colour.
-    const inlineSelect = (entityId, v, filtered, labelFn, line = null) => {
+    const inlineSelect = (entityId, v, filtered, labelFn, name, line = null) => {
       if (!entityId || v === null || !filtered.length) return "";
       const options = filtered.map(o =>
         `<option value="${o}"${o === v ? " selected" : ""}>${labelFn ? labelFn(o) : `${o} %`}</option>`).join("");
       const cls = line && this._battRefLine(v) ? ` ${line}` : "";
-      return `<select class="batt-inline-select${cls}" data-entity="${entityId}">${options}</select>`;
+      return `<select class="batt-inline-select${cls}" data-entity="${entityId}" aria-label="${escAttr(name)}">${options}</select>`;
     };
 
     const item = (path, title, text, id) => `
@@ -827,13 +827,13 @@ export const batteryView = {
 
     const items = [];
     if (site.priority_soc && priorityVal !== null) {
-      const sel = inlineSelect(site.priority_soc, priorityVal, priorityOpts, null, "priority");
+      const sel = inlineSelect(site.priority_soc, priorityVal, priorityOpts, null, this._t("battPriorityTitle"), "priority");
       items.push(item(MDI.sun, this._t("battPriorityTitle"),
         this._t(priorityVal > 0 ? "battPriority" : "battPriorityNone", { soc: sel }), site.priority_soc));
     }
     if (site.buffer_soc && bufferVal !== null) {
-      const sel   = inlineSelect(site.buffer_soc, bufferVal, bufferOpts, null, "buffer");
-      const start = inlineSelect(site.buffer_start_soc, bufferStartVal, bufferStartOpts, bufferStartLabel);
+      const sel   = inlineSelect(site.buffer_soc, bufferVal, bufferOpts, null, this._t("battBufferTitle"), "buffer");
+      const start = inlineSelect(site.buffer_start_soc, bufferStartVal, bufferStartOpts, bufferStartLabel, this._t("battBufferTitle"));
       items.push(item(MDI.bolt, this._t("battBufferTitle"),
         this._t(bufferVal < 100 ? "battBuffer" : "battBufferNone", { soc: sel, start }), site.buffer_soc));
     }

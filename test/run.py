@@ -2324,6 +2324,35 @@ def priority_keys(browser, port, t):
     done(page)
 
 
+def a11y(browser, port, t):
+    """Every control says what it is, not only what it stands at."""
+    t.group("accessibility - every control has a name")
+    for cfg, kw in (({"mode": "loadpoint", "loadpoint": "openwb", "charge_current_settings": "expanded"}, {"set": {"select.evcc_openwb_battery_boost_limit": "80", "number.evcc_openwb_smart_cost_limit": "0.2"}}),
+                    ({"mode": "compact", "loadpoint": "openwb"}, {}), ({"mode": "loadpoint", "loadpoint": "wp"}, {}), ({"mode": "battery"}, {"battery_ext": True, "optimizer": True, "automatic": "off"}), ({"mode": "optimizer"}, {"optimizer": True, "automatic": "off"}),
+                    ({"mode": "forecast"}, {}), ({"mode": "vehicle", "vehicle": "ex30"}, {"vehicle_device": True}), ({"mode": "site"}, {}), ({"mode": "flow"}, {}), ({"mode": "grid"}, {}), ({"mode": "stats"}, {}),
+                    ({"mode": "plan", "loadpoint": "openwb"}, {}), ({"mode": "repeatplan", "vehicle": "ex30"}, {}), ({"mode": "priority"}, {}), ({"mode": "debug"}, {})):
+        page = new_page(browser, 480, 2600)
+        errors = open_card(page, port, config=cfg, **kw)
+        got = page.evaluate("""() => { const out = { n: 0, bare: [] }, r = window.__card.shadowRoot;
+          for (const e of r.querySelectorAll("button, input, select, textarea, [role=button], [role=switch], [tabindex='0']")) {
+            out.n++;
+            const given = (e.getAttribute("aria-label") || e.getAttribute("title") || "").trim(), own = (e.closest("label") ?? e).textContent.replace(/\\s+/g, " ").trim();
+            const state = e.matches("input, select, textarea, .toggle, .phase-btn, .batt-discharge-toggle") && !e.closest("label");
+            if (!(state ? given : given || /[\\p{L}\\p{N}–]/u.test(own) || e.querySelector("title, [aria-label]"))) out.bare.push(e.outerHTML.slice(0, 110));
+          } return out; }""")
+        t.check(not got["bare"] and not errors, f"{cfg['mode']}: {got['n']} controls, each with a name", str(got["bare"][:5]))
+        done(page)
+    t.group("accessibility - a slider says its value")
+    page = new_page(browser, 480, 2600)
+    open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb", "charge_current_settings": "expanded"}, set={"select.evcc_openwb_battery_boost_limit": "80", "number.evcc_openwb_smart_cost_limit": "0.2"})
+    pairs = lambda: page.evaluate("[...window.__card.shadowRoot.querySelectorAll('input[type=range]')].map(i => [i.getAttribute('aria-valuetext'), i.nextElementSibling.textContent.trim()])")
+    first = pairs()
+    page.evaluate("window.__card.shadowRoot.querySelectorAll('input[type=range]').forEach(i => { i.value = i.max; i.dispatchEvent(new Event('input')); })")
+    second = pairs()
+    t.check(len(first) >= 5 and all(a == b for a, b in first + second) and first != second, "the value as it is shown, at rest and while it moves", json.dumps([first, second], ensure_ascii=False))
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8209,7 +8238,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "priority_keys": priority_keys, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "a11y": a11y, "priority_keys": priority_keys, "plan_delete": plan_delete, "chart_touch": chart_touch, "language_numbers": language_numbers, "heating_empty": heating_empty, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
