@@ -19,9 +19,11 @@ export const siteView = {
       ? pvSources.reduce((sum, s) => sum + kw(site[s.key]), 0)
       : kw(site.pv_power);
     const pvEnergyIds = pvSources.map(s => site[s.energyKey]).filter(Boolean);
-    const pvKwh = pvEnergyIds.length > 0
-      ? pvEnergyIds.reduce((sum, id) => sum + (kwh(id) ?? 0), 0)
-      : kwh(site.pv_energy);
+    // evcc's own total first: not every plant has a counter, and the sum of
+    // the others would be too low.
+    const pvTotal = kwh(site.pv_energy);
+    const pvKwh = Number.isFinite(pvTotal) || !pvEnergyIds.length ? pvTotal
+      : pvEnergyIds.reduce((sum, id) => sum + kwh(id), 0);
     const gridPow = kw(site.grid_power);
     const battPow = kw(site.battery_power);
     const homePow = kw(site.home_power);

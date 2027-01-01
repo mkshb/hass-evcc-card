@@ -2111,6 +2111,25 @@ def no_values(browser, port, t):
     done(page)
 
 
+def pv_total(browser, port, t):
+    """Several PV plants: evcc's total counts, the plants only stand in for it."""
+    t.group("site - generation of several plants")
+    P0, P1, ALL = "sensor.evcc_pv_0_energy", "sensor.evcc_pv_1_energy", "sensor.evcc_pv_energy"
+    for name, vals, want in (("evcc's total", {P0: "100", P1: "50", ALL: "400"}, "400 kWh"), ("one plant without a counter", {P0: "100", ALL: "400"}, "400 kWh"),
+                             ("no total", {P0: "100", P1: "50", ALL: None}, "150 kWh"), ("total unavailable", {P0: "100", P1: "50", ALL: "unavailable"}, "150 kWh"),
+                             ("a plant unavailable too", {P0: "100", P1: "unavailable", ALL: "unavailable"}, "–")):
+        page = new_page(browser, 480, 1800)
+        errors = open_card(page, port, config={"mode": "site"})
+        page.evaluate("""vals => { const h = window.__hass, states = { ...h.states }, entities = { ...h.entities };
+          for (const [id, v] of Object.entries(vals)) { if (v === null) { delete states[id]; delete entities[id]; continue; }
+            states[id] = { entity_id: id, state: v, attributes: { unit_of_measurement: "kWh" } }; entities[id] = { entity_id: id, platform: "evcc_intg" }; }
+          h.states = states; h.entities = entities; window.__card.hass = { ...h }; }""", vals)
+        settle(page)
+        got = page.evaluate("[...window.__card.shadowRoot.querySelectorAll('.site-row')].filter(r => /pv.*_energy$/.test(r.dataset.moreInfo ?? '')).map(r => r.querySelector('.site-row-pw').textContent.trim())")
+        t.check(got == [want] and not errors, f"{name}: {want}", str(got))
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7996,7 +8015,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
