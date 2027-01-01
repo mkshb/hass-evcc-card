@@ -4861,6 +4861,102 @@ def editor_vehicle_map(browser, port, t):
     done(page)
 
 
+def editor_focus(browser, port, t):
+    """The parts below the form are built anew on a change. The focus stays on the
+    control that was used, or goes to its neighbour when that control is gone,
+    with the config handed back at once, a little later, or not at all."""
+    t.group("editor - keyboard focus in the vehicle section")
+    page = new_page(browser, 480, 2400)
+    open_card(page, port, config={"mode": "vehicle", "vehicle": "ex30"})
+
+    def mount(config, back):
+        page.evaluate("""async ([config, back]) => {
+          document.querySelectorAll("evcc-card-editor").forEach(e => e.remove());
+          const ed = document.createElement("evcc-card-editor");
+          window.__cfg = [];
+          ed.addEventListener("config-changed", e => {
+            const c = JSON.parse(JSON.stringify(e.detail.config)); window.__cfg.push(c);
+            if (back === "sync") ed.setConfig(c);
+            if (back === "later") Promise.resolve().then(() => ed.setConfig(c));
+          });
+          ed._vehicleMapOpen = true;
+          ed._panelsOpen = { vehicle_device: true, vehicle_images: true };
+          ed.setConfig(config);
+          ed.hass = window.__hass;
+          document.body.appendChild(ed);
+          await new Promise(r => setTimeout(r, 500));
+        }""", [config, back])
+
+    last = lambda: page.evaluate("window.__cfg.length ? window.__cfg[window.__cfg.length - 1] : {}")
+    fld  = lambda sel: page.locator(f"evcc-card-editor {sel}")
+    at   = lambda sel: page.evaluate("""s => !!document.querySelector('evcc-card-editor').shadowRoot.activeElement?.matches(s)""", sel)
+    now  = lambda: page.evaluate("""() => document.querySelector('evcc-card-editor').shadowRoot.activeElement?.outerHTML.slice(0, 160) ?? "nothing" """)
+    base = {"mode": "vehicle", "vehicle": "ex30", "vehicle_image": "/local/a.png"}
+    REMOVE = lambda n: f'[data-vehicle-func-remove][data-entity="button.volvo_ex30_{n}"]'
+
+    for back in ("sync", "later", "none"):
+        for sel, value in (("select[data-vehicle-device]", "none"), ('select[data-vehicle-role][data-role="soc"]', "none"),
+                           ("select[data-vehicle-func-add]", "button.volvo_ex30_klimatisierung_starten")):
+            mount(base, back)
+            fld(sel).focus(); fld(sel).select_option(value); page.wait_for_timeout(50)
+            t.check(last() and at(sel), f"{back}: {sel} keeps the focus", now())
+        for sel in ('[data-vehicle-role-none][data-role="soc"]', "[data-vehicle-map]"):
+            mount(base, back)
+            fld(sel).focus(); page.keyboard.press("Enter"); page.wait_for_timeout(50)
+            t.check(at(sel), f"{back}: {sel} keeps the focus", now())
+
+        mount(base, back)
+        fld(REMOVE("blinken")).focus()
+        for gone, then in (("blinken", REMOVE("hupen")), ("hupen", REMOVE("hupen_blinken")), ("hupen_blinken", "[data-vehicle-func-add]")):
+            page.keyboard.press("Enter"); page.wait_for_timeout(50)
+            t.check(at(then), f"{back}: {gone} removed, the focus goes on to {then}", now())
+        mount(base, back)
+        fld(REMOVE("hupen_blinken")).focus(); page.keyboard.press("Enter"); page.wait_for_timeout(50)
+        t.check(at(REMOVE("hupen")), f"{back}: the end of the list removed, the focus goes to the one before", now())
+
+        IMAGE, CLEAR = 'input[data-vehicle-image="vehicle_image"]', '[data-vehicle-image-clear="vehicle_image"]'
+        mount(base, back)
+        fld(CLEAR).focus(); page.keyboard.press("Enter"); page.wait_for_timeout(50)
+        t.check("vehicle_image" not in last() and at(IMAGE), f"{back}: a removed picture hands the focus to its field", now())
+        mount(base, back)
+        fld(CLEAR).click(); page.wait_for_timeout(50)
+        t.check("vehicle_image" not in last() and not at(IMAGE), f"{back}: removed with the pointer it does not, no keyboard comes up", now())
+
+        # Tab: the change comes while the focus is moving.
+        mount(base, back)
+        fld(IMAGE).focus(); fld(IMAGE).fill("/local/b.png"); page.keyboard.press("Tab"); page.wait_for_timeout(50)
+        t.check(last().get("vehicle_image") == "/local/b.png" and at(CLEAR), f"{back}: Tab out of a changed path arrives at the next control", now())
+        mount(base, back)
+        fld(IMAGE).focus(); fld(IMAGE).fill("/local/b.png"); page.keyboard.press("Shift+Tab"); page.wait_for_timeout(50)
+        t.check(last().get("vehicle_image") == "/local/b.png" and at("summary"), f"{back}: and Shift+Tab at the one before", now())
+
+    # A path that fills an empty picture: the title of the panel follows.
+    mount({"mode": "vehicle", "vehicle": "ex30"}, "sync")
+    fld('input[data-vehicle-image="vehicle_image"]').fill("/local/b.png"); page.keyboard.press("Tab"); page.wait_for_timeout(50)
+    title = fld('details[data-panel="vehicle_images"] > summary').inner_text()
+    t.check(re.search(r"\(1 \w+\)$", title), "the render that waited still comes", title)
+
+    # A render nobody asked for takes nothing from elsewhere.
+    mount(base, "none")
+    page.evaluate("""() => { const i = document.createElement("input"); i.id = "outside"; document.body.appendChild(i); i.focus();
+                             document.querySelector("evcc-card-editor")._render(); }""")
+    t.check(page.evaluate("document.activeElement.id") == "outside", "a focus outside the editor stays there", "")
+    fld('ha-form [data-name="title"]').focus()
+    page.evaluate("document.querySelector('evcc-card-editor')._render()")
+    t.check(at("ha-form") or at('[data-name="title"]'), "a focus in HA's form stays there", now())
+
+    # HA's pickers are built anew as well and get it back through focus().
+    page.evaluate("""() => customElements.define("ha-selector", class extends HTMLElement {
+      connectedCallback() { this.tabIndex = 0; } })""")
+    mount(base, "sync")
+    for slot, value in (('[data-vehicle-role-pick][data-role="odometer"]', "sensor.volvo_ex30_reichweite_bis_wartung"),
+                        ("[data-vehicle-func-pick]", "button.volvo_ex30_klimatisierung_starten")):
+        fld(f"{slot} > ha-selector").focus()
+        fld(f"{slot} > ha-selector").evaluate("(p, value) => p.dispatchEvent(new CustomEvent('value-changed', { detail: { value } }))", value)
+        t.check(at(f"{slot} > ha-selector"), f"the picker in {slot} keeps the focus", now())
+    done(page)
+
+
 def editor_instances(browser, port, t):
     """With two ha-evcc entries the editor offers the instance; with one it does not."""
     t.group("editor - instance selection")
@@ -7435,7 +7531,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 

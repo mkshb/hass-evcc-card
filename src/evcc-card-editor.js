@@ -203,6 +203,7 @@ export class EvccCardEditor extends HTMLElement {
     this._config = { ...config };
     if (this.shadowRoot?.activeElement?.tagName === "INPUT") return;
     this._discoverLoadpoints();
+    if (this._renderHold) { this._renderHeld = true; return; }
     this._render();
   }
 
@@ -971,7 +972,52 @@ export class EvccCardEditor extends HTMLElement {
     this._render();
   }
 
+  // Which control below the form has the focus, as something the next render
+  // can find again: these parts are built anew, and the focus would fall back
+  // to the top of the page. The data attributes name a control; HA's pickers
+  // and a panel's summary carry none and go by the element around them.
+  _focusMark() {
+    const el = this.shadowRoot.activeElement;
+    if (!el || !(this._slots.extra.contains(el) || this._slots.disabled.contains(el))) return null;
+    const data = node => [...node.attributes].filter(a => a.name.startsWith("data-"))
+      .map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join("");
+    const own      = data(el);
+    const selector = own ? el.localName + own : `${data(el.parentElement)} > ${el.localName}`;
+    if (!own && !data(el.parentElement)) return null;
+    return { selector, image: el.dataset.vehicleImageClear, keyboard: el.matches(":focus-visible"),
+             func: [...this.shadowRoot.querySelectorAll("[data-vehicle-func-remove]")].indexOf(el) };
+  }
+
+  // Puts the focus back. A control that is gone hands it to its neighbour: a
+  // removed function to the next one in the list, the last one to the field
+  // that adds one, a removed picture to its text field. The latter only for
+  // the keyboard, a tap would bring up the one on the screen.
+  _restoreFocus(mark) {
+    if (!mark) return;
+    const root   = this.shadowRoot;
+    const usable = el => el && !el.hidden && !el.disabled ? el : null;
+    let el = usable(root.querySelector(mark.selector));
+    if (!el && mark.func >= 0) {
+      const left = root.querySelectorAll("[data-vehicle-func-remove]");
+      el = left[Math.min(mark.func, left.length - 1)] || root.querySelector("[data-vehicle-func-add], [data-vehicle-func-pick] > ha-selector");
+    }
+    if (!el && mark.image && mark.keyboard) el = root.querySelector(`input[data-vehicle-image="${mark.image}"]`);
+    el?.focus({ preventScroll: true });
+  }
+
+  // A text field reports its change while the focus is on its way to the next
+  // control. HA hands the config back in that moment, and a render would take
+  // the target away, so setConfig leaves it until the focus has arrived.
+  _holdRender() {
+    if (this._renderHold) return;
+    this._renderHold = setTimeout(() => {
+      this._renderHold = null;
+      if (this._renderHeld) this._render();
+    }, 0);
+  }
+
   _render() {
+    this._renderHeld = false;   // this one shows what a held one would have
     const root = this.shadowRoot;
     if (!this._slots) {
       root.innerHTML = `
@@ -990,6 +1036,7 @@ export class EvccCardEditor extends HTMLElement {
     const mode = c.mode || "loadpoint";
     const disabledEntries = this._disabledEntries();
     this._disabledKey     = disabledEntries.map(e => e.id).join(",");
+    const focus = this._focusMark();
 
     this._slots.extra.innerHTML    = this._extraHtml(mode);
     this._slots.disabled.innerHTML = this._disabledHtml(disabledEntries);
@@ -1006,6 +1053,7 @@ export class EvccCardEditor extends HTMLElement {
     }
 
     this._addListeners();
+    this._restoreFocus(focus);
   }
 
   // Everything below the form that HA's form cannot express: what is missing
@@ -1124,6 +1172,7 @@ export class EvccCardEditor extends HTMLElement {
           mark(true);
           return;
         }
+        this._holdRender();
         set(val || null);
       });
       inp.addEventListener("input", () => {
