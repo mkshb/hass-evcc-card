@@ -26,6 +26,9 @@ import { debugView } from "./views/debug-view.js";
 import { listeners } from "./listeners.js";
 import { styles } from "./styles.js";
 
+// How long an open dropdown holds the render back at most.
+const SELECT_HOLD_MS = 30000;
+
 export class EvccCard extends HTMLElement {
 
   constructor() {
@@ -518,11 +521,19 @@ export class EvccCard extends HTMLElement {
   }
 
   // The focus guard for selects and date inputs, set by the shared listener in
-  // listeners.js; lifted on change (the choice is made) and on blur.
-  _holdInput(el)    { this._inputFocused = el; }
+  // listeners.js; lifted on change (the choice is made) and on blur. A select
+  // closed with the option it had reports nothing and keeps the focus, so its
+  // guard runs out as well, or the card would stand still until a click
+  // elsewhere. Opening it again sets it anew.
+  _holdInput(el) {
+    this._inputFocused = el;
+    clearTimeout(this._holdTimer);
+    if (el.localName === "select") this._holdTimer = setTimeout(() => this._releaseInput(el), this._selectHoldMs ?? SELECT_HOLD_MS);
+  }
   _releaseInput(el) {
     if (this._inputFocused !== el && this._inputFocused?.isConnected) return;
     this._inputFocused = null;
+    clearTimeout(this._holdTimer);
     // The deferred render runs as a task, after every listener of the event
     // that lifted the guard: the view's own change handler still has to read
     // the value the user picked, and a render in between would have put the

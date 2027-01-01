@@ -95,6 +95,10 @@ export const listeners = {
     // handler that renders finds the guard already lifted.
     this._fresh("select, input[type=datetime-local]").forEach(el => {
       el.addEventListener("focus",  () => this._holdInput(el));
+      if (el.localName === "select") {
+        el.addEventListener("pointerdown", () => this._holdInput(el));
+        el.addEventListener("keydown", (e) => { if (e.key !== "Tab" && e.key !== "Escape") this._holdInput(el); });
+      }
       el.addEventListener("change", () => this._releaseInput(el));
       el.addEventListener("blur",   () => this._releaseInput(el));
     });

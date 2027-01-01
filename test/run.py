@@ -1827,6 +1827,33 @@ def late_registry(browser, port, t):
     done(page)
 
 
+def select_hold(browser, port, t):
+    """A select closed without a choice keeps the focus and reports nothing."""
+    t.group("interaction - a select left focused lets the card go on")
+    page = new_page(browser, 480, 1400)
+    errors = open_card(page, port, config={"mode": "loadpoint", "loadpoint": "openwb"})
+    page.evaluate("window.__card._selectHoldMs = 600")
+    sel  = page.locator(in_card("select")).first
+    busy = lambda: page.evaluate("window.__card._inputBusy()")
+    def power(v):
+        page.evaluate("""v => { const c = window.__card, id = 'sensor.evcc_openwb_charge_power';
+          const st = { ...window.__hass.states, [id]: { ...window.__hass.states[id], state: v } };
+          window.__hass.states = st; c.hass = { ...window.__hass, states: st }; }""", v)
+    drawn = lambda v: page.evaluate("v => (window.__card._lastRenderKey || '').includes('openwb_charge_power=' + v) || window.__card._pendingRender === false", v)
+    sel.focus(); held = busy(); power("4321"); page.wait_for_timeout(200)
+    t.check(held and page.evaluate("window.__card._pendingRender"), "focused, the select holds the render back", "")
+    page.wait_for_timeout(700)
+    t.check(not busy() and drawn("4321") and page.evaluate("window.__card.shadowRoot.activeElement?.localName") == "select",
+            "after a while the card goes on, and the select keeps the focus", "")
+    sel.dispatch_event("pointerdown")
+    t.check(busy(), "opened again it holds again", "")
+    page.keyboard.press("Escape"); page.wait_for_timeout(700)
+    t.check(not busy(), "and lets go again", "")
+    page.keyboard.press("ArrowDown"); page.wait_for_timeout(50)
+    t.check(not errors, "no console errors", "; ".join(errors)[:200])
+    done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -7712,7 +7739,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
