@@ -993,6 +993,8 @@ export class EvccCardEditor extends HTMLElement {
   // that adds one, a removed picture to its text field. The latter only for
   // the keyboard, a tap would bring up the one on the screen.
   _restoreFocus(mark) {
+    clearTimeout(this._focusWait?.timer);
+    this._focusWait = null;
     if (!mark) return;
     const root   = this.shadowRoot;
     const usable = el => el && !el.hidden && !el.disabled ? el : null;
@@ -1003,6 +1005,34 @@ export class EvccCardEditor extends HTMLElement {
     }
     if (!el && mark.image && mark.keyboard) el = root.querySelector(`input[data-vehicle-image="${mark.image}"]`);
     el?.focus({ preventScroll: true });
+    if (el?.localName === "ha-selector" && root.activeElement !== el) this._focusPicker(mark, el);
+  }
+
+  // HA's entity picker does not hand focus() on to its button, and that button
+  // comes only once the picker has drawn itself: look for it for a second, as
+  // long as the focus has not gone anywhere else. A render meanwhile starts
+  // over with the same mark (_render).
+  _focusPicker(mark, picker) {
+    const deepest = () => { let el = document.activeElement; while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement; return el; };
+    const inner = node => {
+      for (const el of node.shadowRoot?.children ?? []) {
+        for (const e of [el, ...el.querySelectorAll("*")]) {
+          if (e.matches("button, input, [tabindex='0']") && !e.disabled) return e;
+          const found = inner(e);
+          if (found) return found;
+        }
+      }
+      return null;
+    };
+    const before = deepest(), wait = { mark, tries: 20 };
+    const look = () => {
+      if (!this.isConnected || deepest() !== before) { this._focusWait = null; return; }
+      inner(picker)?.focus({ preventScroll: true });
+      if (this.shadowRoot.activeElement === picker || !--wait.tries) { this._focusWait = null; return; }
+      wait.timer = setTimeout(look, 50);
+    };
+    this._focusWait = wait;
+    wait.timer = setTimeout(look, 0);
   }
 
   // A text field reports its change while the focus is on its way to the next
@@ -1036,7 +1066,7 @@ export class EvccCardEditor extends HTMLElement {
     const mode = c.mode || "loadpoint";
     const disabledEntries = this._disabledEntries();
     this._disabledKey     = disabledEntries.map(e => e.id).join(",");
-    const focus = this._focusMark();
+    const focus = this._focusMark() ?? this._focusWait?.mark;
 
     this._slots.extra.innerHTML    = this._extraHtml(mode);
     this._slots.disabled.innerHTML = this._disabledHtml(disabledEntries);

@@ -865,6 +865,46 @@ def stats(page, t):
 FORM = "window.__e2eEd?.shadowRoot.querySelector('ha-form')"
 
 
+def editor_focus(page, t):
+    """A choice in one of HA's own pickers builds the vehicle section anew: the
+    focus has to be on the same picker again, inside HA's element."""
+    t.group("e2e editor - keyboard focus with HA's own pickers")
+    first = sorted(s for _, s in demo_vehicles().values())[0]
+    open_view(page, "vehicle")
+    page.evaluate("""async ([prefix, vehicle]) => {
+        window.__e2eEd?.remove();
+        const ed = document.createElement('evcc-card-editor');
+        window.__e2eCfg = [];
+        ed.addEventListener('config-changed', e => { const c = JSON.parse(JSON.stringify(e.detail.config)); window.__e2eCfg.push(c); ed.setConfig(c); });
+        ed._vehicleMapOpen = true; ed._panelsOpen = { vehicle_device: true, vehicle_images: true };
+        ed.setConfig({ type: 'custom:evcc-card', mode: 'vehicle', prefix, vehicle });
+        ed.hass = document.querySelector('home-assistant').hass;
+        ed.style.cssText = 'position:fixed;inset:0 auto auto 0;width:480px;max-height:100vh;overflow:auto;z-index:9999;background:#fff';
+        document.querySelector('home-assistant').shadowRoot.appendChild(ed);
+        window.__e2eEd = ed;
+        await customElements.whenDefined('ha-selector');
+        await new Promise(r => setTimeout(r, 2000)); }""", [PREFIX, first])
+    got = page.evaluate("""async () => {
+        const ed = window.__e2eEd, slot = '[data-vehicle-role-pick][data-role="soc"]';
+        const picker = () => ed.shadowRoot.querySelector(slot + ' ha-selector');
+        const before = picker();
+        // focus() on HA's picker does nothing, a user tabs to the button in it
+        const button = n => { for (const e of n.shadowRoot?.querySelectorAll('*') ?? []) { if (e.matches('button')) return e; const b = button(e); if (b) return b; } return null; };
+        button(before)?.focus(); await new Promise(r => setTimeout(r, 300));
+        const focused = ed.shadowRoot.activeElement === before;
+        const value = before.selector.entity.include_entities[0];
+        before.dispatchEvent(new CustomEvent('value-changed', { detail: { value }, bubbles: true, composed: true }));
+        await new Promise(r => setTimeout(r, 1500));
+        const after = picker(), chain = [];
+        for (let e = ed.shadowRoot.activeElement; e; e = e.shadowRoot?.activeElement) chain.push(e.localName);
+        return { focused, value, written: JSON.stringify(window.__e2eCfg.at(-1) ?? {}).includes(value), rebuilt: after !== before,
+                 back: !!after && ed.shadowRoot.activeElement === after, chain }; }""")
+    t.check(got["focused"], "HA's entity picker takes the focus", json.dumps(got))
+    t.check(got["written"] and got["back"], "after a choice the focus is on the same picker again", json.dumps(got))
+    page.evaluate("() => window.__e2eEd?.remove()")
+    t.check(not ERRORS, "no card errors", "; ".join(ERRORS)[:200])
+
+
 def form_pick(page, name, value):
     """A choice in a field of HA's form, made where the select element reports it:
     the selector of that field fires value-changed and the real form passes the
@@ -918,7 +958,7 @@ def forecast(page, t):
 
 GROUPS = {"smoke": smoke, "roundtrip": roundtrip, "solar_share": solar_share,
           "vehicle": vehicle_view, "vehicle_switch": vehicle_switch, "charge_plan": charge_plan,
-          "vehicle_limit": vehicle_limit, "vehicle_pictures": vehicle_pictures, "editor": editor, "stats": stats, "forecast": forecast}
+          "vehicle_limit": vehicle_limit, "vehicle_pictures": vehicle_pictures, "editor": editor, "editor_focus": editor_focus, "stats": stats, "forecast": forecast}
 
 
 def main():

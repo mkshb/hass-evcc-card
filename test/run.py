@@ -5708,6 +5708,28 @@ def editor_focus(browser, port, t):
         t.check(at(f"{slot} > ha-selector"), f"the picker in {slot} keeps the focus", now())
     done(page)
 
+    # HA's entity picker ignores focus(), and its button comes a moment later.
+    page = new_page(browser, 480, 2400)
+    open_card(page, port, config={"mode": "vehicle", "vehicle": "ex30"})
+    page.evaluate("""() => { customElements.define("x-picker", class extends HTMLElement {
+        connectedCallback() { setTimeout(() => { this.attachShadow({ mode: "open" }).innerHTML = "<div><button>pick</button></div>"; }, 120); } });
+      customElements.define("ha-selector", class extends HTMLElement {
+        connectedCallback() { if (!this.shadowRoot) this.attachShadow({ mode: "open" }).innerHTML = "<x-picker></x-picker>"; }
+        focus() {} }); }""")
+    SLOT = '[data-vehicle-role-pick][data-role="odometer"] > ha-selector'
+    pick = lambda: page.evaluate("""(sel) => { const p = document.querySelector("evcc-card-editor").shadowRoot.querySelector(sel);
+      p.shadowRoot.firstChild.shadowRoot.querySelector("button").focus();
+      p.dispatchEvent(new CustomEvent("value-changed", { detail: { value: "sensor.volvo_ex30_reichweite_bis_wartung" } })); }""", SLOT)
+    mount(base, "sync"); pick(); page.wait_for_timeout(400)
+    t.check(at(SLOT), "a picker that ignores focus(): its button gets it", now())
+    mount(base, "sync"); pick(); page.evaluate("document.querySelector('evcc-card-editor')._render()"); page.wait_for_timeout(400)
+    t.check(at(SLOT), "also with another render before the button is there", now())
+    mount(base, "sync"); pick(); fld("[data-vehicle-map]").focus(); page.wait_for_timeout(400)
+    t.check(at("[data-vehicle-map]"), "a focus that went on meanwhile is left alone", now())
+    mount(base, "sync"); pick(); page.evaluate("document.querySelector('evcc-card-editor').remove()"); page.wait_for_timeout(400)
+    t.check(page.evaluate("document.activeElement === document.body"), "an editor closed meanwhile asks for nothing", "")
+    done(page)
+
 
 def editor_instances(browser, port, t):
     """With two ha-evcc entries the editor offers the instance; with one it does not."""
