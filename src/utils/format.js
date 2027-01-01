@@ -150,6 +150,11 @@ export function durationSeconds(value, unit) {
   return value * factor;
 }
 
+// A total of charging time: whole hours, below one hour the minutes.
+export function fmtHours(seconds) {
+  return seconds < 3600 ? fmtDuration(seconds) : `${Math.round(seconds / 3600)} h`;
+}
+
 export function fmtRemainingDuration(hass, entityId) {
   if (!entityId || !hass) return "";
   const raw = parseFloat(stateVal(hass, entityId));

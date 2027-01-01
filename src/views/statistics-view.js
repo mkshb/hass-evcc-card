@@ -1,5 +1,5 @@
 import { unitStr } from "../utils/state.js";
-import { evccDate, fmtPrice, priceCurrency } from "../utils/format.js";
+import { evccDate, fmtPrice, priceCurrency, fmtHours } from "../utils/format.js";
 import { normalizeStatsPeriod, HA_EVCC_MIN_VERSION } from "../core/constants.js";
 import { escHtml } from "../utils/html.js";
 
@@ -502,7 +502,7 @@ export const statisticsView = {
     const item = (label, text) => `<div class="session-item"><span class="si-label">${label}</span><span class="si-value">${text}</span></div>`;
     const totals = [
       item(this._t("statsSessions"), k.count),
-      k.seconds != null ? item(this._t("vehicleChargeDuration"), `${Math.round(k.seconds / 3600)} h`) : "",
+      k.seconds != null ? item(this._t("vehicleChargeDuration"), fmtHours(k.seconds)) : "",
       k.avgPrice != null ? item(this._t("statsAvgPrice"), escHtml(fmtPrice(k.avgPrice, cur, this._hass?.language, { unit: "short" }))) : "",
       k.avgCo2 != null ? item(this._t("statsAvgCo2"), `${k.avgCo2 >= 10 ? Math.round(k.avgCo2) : k.avgCo2.toFixed(1)} g/kWh`) : "",
     ].filter(Boolean);

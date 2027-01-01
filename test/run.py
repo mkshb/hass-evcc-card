@@ -2192,6 +2192,21 @@ def negative_costs(browser, port, t):
     done(page)
 
 
+def charging_time(browser, port, t):
+    """A short charging time is no 0 h."""
+    t.group("stats, vehicle - charging time below an hour")
+    DUR = "sensor.evcc_cstotal_ex30_charging_sessions_vehicle_chargeduration"
+    for sec, want in ((0, "0 s"), (1200, "20 min"), (3540, "59 min"), (3600, "1 h"), (9000, "3 h")):
+        page = new_page(browser, 480, 2000)
+        errors = open_card(page, port, config={"mode": "vehicle", "vehicle": "ex30"}, set={DUR: str(sec)})
+        veh = page.locator(in_card(f'.vehicle-totals [data-more-info="{DUR}"] .si-value')).inner_text().strip()
+        stats = page.evaluate("""sec => { const c = window.__card, own = c._sessionStats; c._sessionStats = function (...a) { return { ...own.apply(this, a), seconds: sec }; };
+          const s = [{ created: new Date().toISOString(), finished: new Date().toISOString(), chargedEnergy: 3, vehicle: "a", loadpoint: "b" }], el = document.createElement("div");
+          el.innerHTML = c._renderStatsBlockSessions(s); return [...el.querySelectorAll(".stats-totals .si-label")].find(e => e.textContent === c._t("vehicleChargeDuration"))?.nextElementSibling.textContent; }""", sec)
+        t.check(veh == want and stats == want and not errors, f"{sec} s: {want}", f"{veh} {stats} {errors}")
+        done(page)
+
+
 def instance_switch(browser, port, t):
     """`prefix` set, changed and dropped again on a running card: the entities it
     shows and the entry id behind its plans always name the same installation."""
@@ -8077,7 +8092,7 @@ def debug_view(browser, port, t):
     done(page)
 
 
-GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
+GROUPS = {"unit": unit, "render": render_smoke, "min_version": min_version, "stats_period": stats_period, "stats_refresh": stats_refresh, "stats_heating": stats_heating, "renderkey": renderkey, "lifecycle": lifecycle, "instance_switch": instance_switch, "charging_time": charging_time, "negative_costs": negative_costs, "phase_countdown": phase_countdown, "smart_cost_active": smart_cost_active, "pv_total": pv_total, "no_values": no_values, "units": units, "axis_zero": axis_zero, "preview_scale": preview_scale, "battery_plan_off": battery_plan_off, "reading_line": reading_line, "band_now": band_now, "plan_instances": plan_instances, "boost": boost_slider, "time_segments": time_segments, "chart_first": chart_first_width, "select_hold": select_hold, "late_registry": late_registry, "detach_drag": detach_mid_drag, "interaction": interactions, "slider_touch": slider_touch, "prices": price_display, "editor": editor, "editor_vehicle_map": editor_vehicle_map, "editor_focus": editor_focus, "editor_instances": editor_instances, "keyboard": keyboard, "morph": morph, "escaping": escaping, "contracts": contracts,
           "tariff": tariff_modes, "traffic": traffic, "priority": priority_dnd, "locales": locales, "discovery": discovery,
           "flow": flow_labels, "cardapi": card_api, "setconfig": setconfig, "widths": widths, "hints": hints, "disabled": disabled_entities, "solar_share": solar_share, "vehicle": vehicle_mode, "battery": battery_mode, "optimizer": optimizer_mode, "forecast": forecast_mode, "stable_height": stable_height, "debug": debug_view, "plan": plan_block}
 
